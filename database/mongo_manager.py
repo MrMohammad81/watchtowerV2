@@ -1,4 +1,3 @@
-import re
 import pymongo
 from datetime import datetime
 
@@ -103,29 +102,23 @@ class MongoManager:
         logger.info(f"🔧 Processing httpx results for `{self.domain_name}`... Total items: {len(httpx_data)}")
 
         for item in httpx_data:
-            line = item if isinstance(item, str) else item.get("line", "")
-            is_bruteforce = False if isinstance(item, str) else item.get("bruteforce", False)
+            url = item.get("url")
 
-            logger.debug(f"⚙️ Processing line: {line}")
-
-            brackets = re.findall(r'\[(.*?)\]', line)
-            url_match = re.match(r'(\S+)', line)
-
-            if not url_match:
-                logger.warning(f"[SKIPPED] Invalid httpx output line: {line}")
+            if not url:
+                logger.warning(f"[SKIPPED] httpx item without url: {item}")
                 continue
 
-            url = url_match.group(1)
-            status = brackets[0] if len(brackets) > 0 else ""
-            title = brackets[1] if len(brackets) > 1 else ""
-            tech_raw = brackets[2] if len(brackets) > 2 else ""
-            tech = [t.strip() for t in tech_raw.split(",")] if tech_raw else []
+            is_bruteforce = item.get("bruteforce", False)
+            content_length = item.get("content_length")
+
+            logger.debug(f"⚙️ Processing: {url}")
 
             doc = {
                 "url": url,
-                "status": status,
-                "title": title,
-                "tech": tech,
+                "status": item.get("status", ""),
+                "title": item.get("title", ""),
+                "tech": item.get("tech", []),
+                "content_length": content_length,
                 "updated_at": datetime.utcnow(),
                 "bruteforce": is_bruteforce
             }
@@ -147,6 +140,10 @@ class MongoManager:
                     diff["bruteforce"] = {"old": existing.get("bruteforce", False), "new": is_bruteforce}
 
                 if not diff:
+                    # content_length changes often on dynamic pages, so it is
+                    # stored silently and never counts as an update.
+                    if existing.get("content_length") != content_length:
+                        self.httpx.update_one({"url": url}, {"$set": {"content_length": content_length}})
                     logger.info(f"No changes detected for {url}")
                     continue
 

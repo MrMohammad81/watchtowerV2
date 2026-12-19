@@ -1,3 +1,4 @@
+import json
 import subprocess
 import tempfile
 import os
@@ -181,7 +182,7 @@ class Scanner:
 
         cmd = (
             f"cat {temp_in.name} | "
-            f"httpx --status-code --title --tech-detect "
+            f"httpx -json --status-code --content-length --title --tech-detect "
             f"-silent -random-agent -no-color "
             f"-p {httpx_ports}"
         )
@@ -194,7 +195,7 @@ class Scanner:
                 executable='/bin/bash'
             )
 
-            results = output.strip().splitlines()
+            results = self._parse_httpx_json(output)
 
         except subprocess.CalledProcessError as e:
             logger.error(f"httpx failed: {e}")
@@ -203,6 +204,42 @@ class Scanner:
         os.remove(temp_in.name)
 
         logger.success(f"httpx produced {len(results)} results")
+
+        return results
+
+    @staticmethod
+    def _parse_httpx_json(output):
+        """
+        Parse httpx -json output (one JSON object per line) into plain dicts.
+        JSON is used instead of the bracketed text format because the text
+        format drops a bracket when a field is empty (e.g. no title), which
+        shifts every field after it.
+        """
+        results = []
+
+        for line in output.strip().splitlines():
+            line = line.strip()
+            if not line:
+                continue
+
+            try:
+                data = json.loads(line)
+            except json.JSONDecodeError:
+                logger.warning(f"[SKIPPED] Invalid httpx JSON line: {line[:120]}")
+                continue
+
+            url = data.get("url")
+            if not url:
+                continue
+
+            results.append({
+                "url": url,
+                "input": data.get("input", ""),
+                "status": str(data.get("status_code", "")),
+                "title": data.get("title") or "",
+                "tech": data.get("tech") or [],
+                "content_length": data.get("content_length"),
+            })
 
         return results
 
@@ -245,23 +282,19 @@ class Scanner:
 
         flagged_httpx = []
 
-        for line in httpx_out:
-            # Extract URL to check the domain
-            url = line.split()[0]
-
-            domain_part = (
-                url
+        for item in httpx_out:
+            # "input" is the hostname httpx probed, without the port, so
+            # bruteforce flagging also works for URLs on non-default ports.
+            host = item.pop("input", "") or (
+                item["url"]
                 .replace("https://", "")
                 .replace("http://", "")
                 .split("/")[0]
+                .split(":")[0]
             )
 
-            is_bruteforce = domain_part in puredns_set
-
-            flagged_httpx.append({
-                "line": line,
-                "bruteforce": is_bruteforce
-            })
+            item["bruteforce"] = host.lower() in puredns_set
+            flagged_httpx.append(item)
 
         logger.info(
             f"Flagged "

@@ -30,10 +30,13 @@ class Helpers:
         title = item.get('title', '-') or '-'
         tech_list = item.get('tech', [])
         tech_display = ', '.join(tech_list) if tech_list else '-'
+        length = item.get('content_length')
+        length_display = length if length is not None else '-'
 
         return (
             f"- [{url}]({url})\n"
            f"  status: {status}\n"
+           f"  length: {length_display}\n"
            f"  title: {title}\n"
            f"  tech: {tech_display}"
         )
