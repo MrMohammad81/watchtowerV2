@@ -84,10 +84,11 @@ class DiscordNotifier:
             response = requests.post(self.webhook_url, json=payload, timeout=30)
             if response.status_code in [200, 204]:
                 logger.success("✅ Discord message sent!")
-            else:
-                logger.error(f"❌ Discord error {response.status_code}: {response.text}")
+                return True
+            logger.error(f"❌ Discord error {response.status_code}: {response.text}")
         except Exception as e:
             logger.error(f"❌ Discord send error: {e}")
+        return False
 
     def send_file(self, file_path, message=""):
         if not os.path.exists(file_path):
