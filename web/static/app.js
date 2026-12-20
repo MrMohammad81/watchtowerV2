@@ -75,8 +75,10 @@ const techTags = (t) => (t && t.length ? t.map((x) => h('span', { class: 'tag', 
 function debounce(fn, ms) { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; }
 
 /* ------------------------------ API ------------------------------ */
+const FRIENDLY = { database_unavailable: 'Cannot reach the database. Check that MongoDB is running.', not_found: 'That does not exist.',
+  too_many_attempts: 'Too many attempts. Try again in a few minutes.', session_expired: 'Your session expired.', not_authenticated: 'You are signed out.' };
 class ApiError extends Error {
-  constructor(status, data) { super((data && (data.message || data.detail)) || `HTTP ${status}`); this.status = status; this.data = data || {}; }
+  constructor(status, data) { super((data && (data.message || FRIENDLY[data.detail] || (typeof data.detail === 'string' ? data.detail : 'Invalid input.'))) || `HTTP ${status}`); this.status = status; this.data = data || {}; }
 }
 async function rawApi(path, { method = 'GET', body } = {}) {
   const res = await fetch(path, {
@@ -105,7 +107,7 @@ async function api(path, opts) {
 }
 
 /* ------------------------------ state + routing ------------------------------ */
-const S = { authed: false, expired: false, tree: null, scan: null, token: 0, returnTo: '', refresh: null, drawer: false };
+const S = { authed: false, expired: false, tree: null, scan: null, token: 0, returnTo: '', refresh: null, drawer: false, busy: false };
 
 function route() {
   const raw = location.hash.replace(/^#/, '') || '/';
@@ -251,7 +253,8 @@ function renderTopbar() {
     h('button', { class: 'btn menu-btn', id: 'menu-btn', type: 'button', 'aria-label': 'Open menu', 'aria-expanded': String(S.drawer), onclick: () => setDrawer(!S.drawer) }, icon('menu', 20)),
     h('span', { class: 'spacer' }),
     h('span', { class: 'stt', role: 'status' }, statusDot(sum), `${sum.text}${sum.sub ? ' · ' + sum.sub : ''}`),
-    h('button', { class: 'btn pri', type: 'button', disabled: true, title: 'Available in the next update', text: sum.run ? 'Stop scan' : 'Run scan' }));
+    h('button', { class: 'btn ' + (sum.run ? 'dan' : 'pri'), type: 'button', disabled: S.busy, text: sum.run ? 'Stop scan' : 'Run scan',
+      onclick: () => scanAction(sum.run ? 'stop' : 'start') }));
 }
 function renderSide() {
   const r = route(); const p = r.parts;
@@ -311,6 +314,73 @@ async function pollScan() {
 function startPolling() { stopPolling(); pollTimer = setInterval(pollScan, 5000); }
 function stopPolling() { if (pollTimer) clearInterval(pollTimer); pollTimer = null; }
 document.addEventListener('visibilitychange', () => { if (!document.hidden) pollScan(); });
+
+/* ------------------------------ dialogs, messages, scan actions ------------------------------ */
+function confirmDialog({ title, body, confirm, danger }) {
+  return new Promise((resolve) => {
+    const previous = document.activeElement;
+    const cancelBtn = h('button', { class: 'btn', type: 'button', text: 'Cancel' });
+    const okBtn = h('button', { class: 'btn ' + (danger ? 'dan' : 'pri'), type: 'button', text: confirm });
+    const scrim = h('div', { class: 'modal-scrim' },
+      h('div', { class: 'card modal', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'dlg-title' },
+        h('h2', { id: 'dlg-title', text: title }), h('p', { text: body }),
+        h('div', { class: 'modal-actions' }, cancelBtn, okBtn)));
+    const done = (value) => {
+      document.removeEventListener('keydown', onKey, true);
+      scrim.remove();
+      if (previous && document.contains(previous)) previous.focus();
+      resolve(value);
+    };
+    const onKey = (e) => {
+      if (e.key === 'Escape') { e.stopPropagation(); done(false); }
+      else if (e.key === 'Tab') {
+        e.preventDefault();
+        const order = [cancelBtn, okBtn]; const i = order.indexOf(document.activeElement);
+        order[(i + (e.shiftKey ? order.length - 1 : 1)) % order.length].focus();
+      }
+    };
+    cancelBtn.addEventListener('click', () => done(false));
+    okBtn.addEventListener('click', () => done(true));
+    scrim.addEventListener('click', (e) => { if (e.target === scrim) done(false); });
+    document.addEventListener('keydown', onKey, true);
+    document.body.append(scrim);
+    cancelBtn.focus();
+  });
+}
+let toastTimer;
+function toast(text, kind = 'ok') {
+  document.querySelectorAll('.toast').forEach((t) => t.remove());
+  const t = h('div', { class: `toast ${kind}`, role: kind === 'err' ? 'alert' : 'status', text });
+  document.body.append(t);
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => t.remove(), 6000);
+}
+function burstPoll() { [1000, 2500, 5000, 9000].forEach((ms) => setTimeout(pollScan, ms)); }
+async function scanAction(kind) {
+  if (S.busy) return;
+  if (kind === 'stop') {
+    const ok = await confirmDialog({ title: 'Stop the running scan?', confirm: 'Stop scan', danger: true,
+      body: 'Domains that already finished are saved. Domains still in progress are discarded and will be scanned again at the next run. The daily schedule stays active.' });
+    if (!ok) return;
+  }
+  S.busy = true; renderTopbar();
+  try {
+    if (kind === 'start') { S.scan = await api('/api/scan/start', { method: 'POST' }); toast('Scan started.'); }
+    else { await api('/api/scan/stop', { method: 'POST' }); S.scan = await api('/api/scan/status'); toast('Stopping the scan…'); }
+  } catch (e) { if (!e.handled) toast(e.message || 'That did not work.', 'err'); }
+  S.busy = false; renderTopbar(); renderSide(); burstPoll();
+}
+async function submitTo(msg, btn, work, okText) {
+  show(msg, '', ''); btn.disabled = true;
+  try { await work(); if (okText) show(msg, 'ok', okText); return true; }
+  catch (e) { if (!e.handled) show(msg, 'err', e.message || 'That did not work.'); return false; }
+  finally { btn.disabled = false; }
+}
+const typed = (input) => (input.value.trim() ? input.value.trim() : null);
+const secretField = (label, isSet) => field(label, 'password', { autocomplete: 'off', placeholder: isSet ? 'Saved. Type a new value to replace it' : 'Not set' });
+const plain = (v) => (typeof v === 'string' && !v.startsWith('your_') ? v : '');
+const putSettings = (values) => api('/api/settings', { method: 'PUT', body: { values } });
+function reloadTo(path) { S.tree = null; const target = '#' + path; if (location.hash === target) render(); else go(path); }
 
 /* ------------------------------ shared pieces ------------------------------ */
 function pageHead(title, crumbs, ...actions) {
@@ -587,61 +657,187 @@ async function targetsView(token) {
   if (token !== S.token) return;
   renderSide();
   const sel = S.tree.find((c) => c.name === route().query.get('c')) || S.tree[0];
-  if (!sel) return view.replaceChildren(pageHead('Targets', h('span', { class: 'crumbs', text: 'Companies and the domains Watchtower scans' })),
-    stateBox('', 'No targets yet. Add them to data/targets.yml.'));
-  const bf = sel.domains.reduce((a, d) => a + d.bruteforce, 0);
-  const stat = (l, v, c) => h('div', { class: 'stat' }, h('span', { text: l }), h('strong', { text: num(v), class: c }));
-  view.replaceChildren(
-    pageHead('Targets', h('span', { class: 'crumbs', text: 'Companies and the domains Watchtower scans' })),
-    h('div', { class: 'alert warn', text: 'Adding and removing targets from this page arrives in the next update. For now edit data/targets.yml.' }),
-    h('div', { class: 'cols' },
-      h('div', { class: 'rail' }, h('div', { class: 'card colist' }, h('div', { class: 'grp', text: 'COMPANIES' }),
-        ...S.tree.map((c) => h('a', { class: 'co' + (c === sel ? ' on' : ''), href: href(['targets'], { c: c.name }) },
-          h('span', { class: 'av', text: c.name[0].toUpperCase() }),
-          h('span', {}, h('strong', { text: c.name }), h('small', { text: `${c.domains.length} ${c.domains.length === 1 ? 'domain' : 'domains'} · ${num(c.subdomains)} subdomains` })))))),
-      h('div', { class: 'grow' },
-        h('div', { class: 'card panel' }, h('h2', { text: sel.name }),
-          h('div', { class: 'stats' }, stat('Domains', sel.domains.length), stat('Subdomains', sel.subdomains), stat('New (24h)', sel.new_24h), stat('BruteForce', bf))),
-        h('div', { class: 'card listcard' },
-          h('div', { class: 'toolbar' }, h('h2', { text: 'Domains' })),
-          sel.domains.length ? h('div', { class: 'tw' }, h('table', { class: 't' },
-            h('thead', {}, h('tr', {}, ...['Domain', 'Subdomains', 'New (24h)', 'BruteForce'].map((l) => h('th', { scope: 'col', text: l })))),
-            h('tbody', {}, ...sel.domains.map((d) => h('tr', {},
-              h('th', { scope: 'row', 'data-label': 'Domain' }, h('a', { class: 'lnk mono', href: href(['c', sel.name, 'd', d.name]), text: d.name })),
-              h('td', { 'data-label': 'Subdomains', text: num(d.subdomains) }), h('td', { 'data-label': 'New (24h)', text: num(d.new_24h) }), h('td', { 'data-label': 'BruteForce', text: num(d.bruteforce) })))))) : stateBox('', 'No domains yet.')))));
+
+  const nameIn = field('Company name', 'text', { placeholder: 'company3', autocomplete: 'off', required: true, maxlength: 64 });
+  const domIn = h('textarea', { class: 'fld ta', rows: 4, placeholder: 'example.com\nexample.org', 'aria-label': 'Domains, one per line' });
+  const newMsg = message();
+  const newBtn = h('button', { class: 'btn pri', type: 'submit', text: 'Add target' });
+  const newForm = h('form', { class: 'form full', onsubmit: async (ev) => {
+    ev.preventDefault();
+    const name = nameIn.input.value.trim();
+    const domains = domIn.value.split(/[\s,]+/).filter(Boolean);
+    const ok = await submitTo(newMsg, newBtn, () => api('/api/targets', { method: 'POST', body: { name, domains } }));
+    if (ok) reloadTo(`/targets?c=${encodeURIComponent(name)}`);
+  } }, nameIn.el, h('label', { class: 'lbl' }, 'Domains (one per line)', domIn), newMsg, newBtn);
+  const newCard = h('div', { class: 'card panel' }, h('h2', { text: 'New company' }), newForm);
+
+  const list = h('div', { class: 'card colist' }, h('div', { class: 'grp', text: 'COMPANIES' }),
+    ...(S.tree.length ? S.tree.map((c) => h('a', { class: 'co' + (c === sel ? ' on' : ''), href: href(['targets'], { c: c.name }) },
+      h('span', { class: 'av', text: c.name[0].toUpperCase() }),
+      h('span', {}, h('strong', { text: c.name }), h('small', { text: `${c.domains.length} ${c.domains.length === 1 ? 'domain' : 'domains'} · ${num(c.subdomains)} subdomains` })))) : [h('p', { class: 'muted pad', text: 'No companies yet.' })]));
+
+  let detail = stateBox('', 'Add your first company on the left. Watchtower scans every domain you list.');
+  if (sel) {
+    const bf = sel.domains.reduce((a, d) => a + d.bruteforce, 0);
+    const stat = (l, v) => h('div', { class: 'stat' }, h('span', { text: l }), h('strong', { text: num(v) }));
+    const addMsg = message();
+    const addIn = h('input', { class: 'fld', type: 'text', placeholder: 'Add a domain, e.g. example.net', 'aria-label': 'New domain', autocomplete: 'off', required: true });
+    const addBtn = h('button', { class: 'btn pri', type: 'submit', text: 'Add domain' });
+    const addForm = h('form', { class: 'toolbar', onsubmit: async (ev) => {
+      ev.preventDefault();
+      const ok = await submitTo(addMsg, addBtn, () => api(`/api/targets/${encodeURIComponent(sel.name)}/domains`, { method: 'POST', body: { domain: addIn.value } }));
+      if (ok) reloadTo(`/targets?c=${encodeURIComponent(sel.name)}`);
+    } }, h('h2', { class: 'grow', text: 'Domains' }), addIn, addBtn);
+    const removeDomain = async (d) => {
+      const ok = await confirmDialog({ title: `Remove ${d.name}?`, confirm: 'Remove', danger: true,
+        body: `This deletes its ${num(d.subdomains)} stored subdomains and their change history, and Watchtower stops scanning it.` });
+      if (!ok) return;
+      try { await api(`/api/targets/${encodeURIComponent(sel.name)}/domains/${encodeURIComponent(d.name)}`, { method: 'DELETE' }); toast(`${d.name} removed.`); reloadTo(`/targets?c=${encodeURIComponent(sel.name)}`); }
+      catch (e) { if (!e.handled) toast(e.message, 'err'); }
+    };
+    const deleteCompany = async () => {
+      const ok = await confirmDialog({ title: `Delete ${sel.name}?`, confirm: 'Delete company', danger: true,
+        body: `This removes all ${sel.domains.length} domains and ${num(sel.subdomains)} stored subdomains of ${sel.name}. It cannot be undone.` });
+      if (!ok) return;
+      try { await api(`/api/targets/${encodeURIComponent(sel.name)}`, { method: 'DELETE' }); toast(`${sel.name} deleted.`); reloadTo('/targets'); }
+      catch (e) { if (!e.handled) toast(e.message, 'err'); }
+    };
+    detail = h('div', { class: 'stack' },
+      h('div', { class: 'card panel' }, h('h2', { text: sel.name }),
+        h('div', { class: 'stats' }, stat('Domains', sel.domains.length), stat('Subdomains', sel.subdomains), stat('New (24h)', sel.new_24h), stat('BruteForce', bf))),
+      h('div', { class: 'card listcard' }, addForm, h('div', { class: 'pad-x' }, addMsg),
+        sel.domains.length ? h('div', { class: 'tw' }, h('table', { class: 't' },
+          h('thead', {}, h('tr', {}, ...['Domain', 'Subdomains', 'New (24h)', 'BruteForce'].map((l) => h('th', { scope: 'col', text: l })), h('th', { scope: 'col' }, h('span', { class: 'sr', text: 'Actions' })))),
+          h('tbody', {}, ...sel.domains.map((d) => h('tr', {},
+            h('th', { scope: 'row', 'data-label': 'Domain' }, h('a', { class: 'lnk mono', href: href(['c', sel.name, 'd', d.name]), text: d.name })),
+            h('td', { 'data-label': 'Subdomains', text: num(d.subdomains) }), h('td', { 'data-label': 'New (24h)', text: num(d.new_24h) }), h('td', { 'data-label': 'BruteForce', text: num(d.bruteforce) }),
+            h('td', { class: 'wide' }, h('button', { class: 'btn dan', type: 'button', 'aria-label': `Remove ${d.name}`, text: 'Remove', onclick: () => removeDomain(d) }))))))) : stateBox('', 'No domains yet. Add one above.')),
+      h('div', { class: 'card danger-zone' }, h('div', {}, h('strong', { text: `Delete ${sel.name}` }), h('p', { class: 'muted', text: 'Removes all its domains and stored subdomains.' })),
+        h('button', { class: 'btn dan', type: 'button', text: 'Delete company', onclick: deleteCompany })));
+  }
+  view.replaceChildren(pageHead('Targets', h('span', { class: 'crumbs', text: 'Companies and the domains Watchtower scans' })),
+    h('div', { class: 'cols' }, h('div', { class: 'rail' }, list, newCard), h('div', { class: 'grow' }, detail)));
 }
 
-/* ------------------------------ Notifications + Settings ------------------------------ */
+/* ------------------------------ Notifications ------------------------------ */
 async function notificationsView(token) {
   const view = document.getElementById('view');
   view.replaceChildren(pageHead('Notifications'), stateBox('', 'Loading…'));
-  let data; try { data = await api('/api/overview'); } catch (e) { if (e.handled || token !== S.token) return; return view.replaceChildren(pageHead('Notifications'), stateBox('err', errText(e), () => render())); }
+  let cfg;
+  try { cfg = await api('/api/settings'); await loadTree().catch(() => {}); } catch (e) { if (e.handled || token !== S.token) return; return view.replaceChildren(pageHead('Notifications'), stateBox('err', errText(e), () => render())); }
   if (token !== S.token) return;
-  await loadTree().catch(() => {}); renderSide();
-  const row = (name, on, what) => h('div', { class: 'card panel' }, h('div', { class: 'urlcell' }, h('span', { class: 'dot' + (on ? '' : ' bad') }), h('h2', { text: name }), h('span', { class: 'chip ' + (on ? 'c2' : 'c0'), text: on ? 'Configured' : 'Not configured' })), h('p', { class: 'muted', text: what }));
-  view.replaceChildren(pageHead('Notifications', h('span', { class: 'crumbs', text: 'Where Watchtower sends alerts' })),
-    h('div', { class: 'alert warn', text: 'Editing these values from this page arrives in the next update. For now set them in config/settings.py.' }),
-    h('div', { class: 'form wide-form' }, row('Telegram', data.notifications.telegram, 'Bot token and chat ID'), row('Discord', data.notifications.discord, 'Webhook URL')));
-}
-function settingsView() {
-  const view = document.getElementById('view');
   renderSide();
-  const msg = message();
+  const chat0 = plain(cfg.values.TELEGRAM_CHAT_ID);
+  const tgOn = cfg.secrets.TELEGRAM_BOT_TOKEN && !!chat0, dcOn = cfg.secrets.DISCORD_WEBHOOK_URL;
+  const head = (name, on) => h('div', { class: 'urlcell' }, h('span', { class: 'dot' + (on ? '' : ' bad') }), h('h2', { text: name }), h('span', { class: 'chip ' + (on ? 'c2' : 'c0'), text: on ? 'Configured' : 'Not configured' }));
+
+  const tok = secretField('Bot token', cfg.secrets.TELEGRAM_BOT_TOKEN);
+  const chat = field('Chat ID', 'text', { autocomplete: 'off', value: chat0, placeholder: '-1001234567890' });
+  const tgMsg = message(); const tgBtn = h('button', { class: 'btn pri', type: 'submit', text: 'Save' });
+  const tgForm = h('form', { class: 'form full', onsubmit: async (ev) => {
+    ev.preventDefault();
+    const values = {};
+    if (typed(tok.input)) values.TELEGRAM_BOT_TOKEN = typed(tok.input);
+    if (chat.input.value.trim() !== chat0) values.TELEGRAM_CHAT_ID = chat.input.value.trim();
+    if (!Object.keys(values).length) return show(tgMsg, 'warn', 'Nothing to save.');
+    if (await submitTo(tgMsg, tgBtn, () => putSettings(values), 'Saved. New values apply from the next scan.')) { tok.input.value = ''; setTimeout(() => render(), 900); }
+  } }, tok.el, chat.el, tgMsg, tgBtn);
+
+  const hook = secretField('Webhook URL', dcOn);
+  const dcMsg = message(); const dcBtn = h('button', { class: 'btn pri', type: 'submit', text: 'Save' });
+  const dcForm = h('form', { class: 'form full', onsubmit: async (ev) => {
+    ev.preventDefault();
+    if (!typed(hook.input)) return show(dcMsg, 'warn', 'Nothing to save.');
+    if (await submitTo(dcMsg, dcBtn, () => putSettings({ DISCORD_WEBHOOK_URL: typed(hook.input) }), 'Saved. New values apply from the next scan.')) { hook.input.value = ''; setTimeout(() => render(), 900); }
+  } }, hook.el, dcMsg, dcBtn);
+
+  view.replaceChildren(pageHead('Notifications', h('span', { class: 'crumbs', text: 'Where Watchtower sends alerts' })),
+    h('div', { class: 'stack wide-form' },
+      h('div', { class: 'card panel' }, head('Telegram', tgOn), tgForm),
+      h('div', { class: 'card panel' }, head('Discord', dcOn), dcForm),
+      h('p', { class: 'muted', text: 'Saved tokens and webhooks are never shown again. Type a new value to replace one.' })));
+}
+
+/* ------------------------------ Settings ------------------------------ */
+async function settingsView(token) {
+  const view = document.getElementById('view');
+  view.replaceChildren(pageHead('Settings'), stateBox('', 'Loading…'));
+  let cfg, sch;
+  try { [cfg, sch] = await Promise.all([api('/api/settings'), api('/api/schedule')]); await loadTree().catch(() => {}); }
+  catch (e) { if (e.handled || token !== S.token) return; return view.replaceChildren(pageHead('Settings'), stateBox('err', errText(e), () => render())); }
+  if (token !== S.token) return;
+  renderSide();
+  const card = (title, ...kids) => h('div', { class: 'card panel' }, h('h2', { text: title }), ...kids);
+  const form = (fields, msg, btn, work, okText) => h('form', { class: 'form full', onsubmit: async (ev) => { ev.preventDefault(); await submitTo(msg, btn, work, okText); } }, ...fields, msg, btn);
+
+  /* schedule */
+  const en = h('input', { type: 'checkbox', checked: sch.enabled, disabled: !sch.supported, id: 'sch-en' });
+  const when = h('input', { class: 'fld', type: 'time', value: sch.time || '03:00', disabled: !sch.supported, 'aria-label': 'Time' });
+  const thr = h('input', { class: 'fld', type: 'number', min: 1, max: 20, step: 1, value: sch.threads, 'aria-label': 'Threads' });
+  const sMsg = message(); const sBtn = h('button', { class: 'btn pri', type: 'submit', text: 'Save schedule' });
+  const info = sch.supported
+    ? `Server time zone: ${sch.timezone} (UTC${sch.utc_offset}).${sch.next_run ? ' Next run: ' + sch.next_run.slice(0, 16).replace('T', ' ') + '.' : ''} If a scan is still running at that time, the scheduled run is skipped.`
+    : 'Scheduling needs cron (Linux or macOS). You can still run scans by hand and set the thread count.';
+  const scheduleCard = card('Schedule', form([
+    h('label', { class: 'check' }, en, ' Run Watchtower daily'),
+    h('div', { class: 'row2' }, h('label', { class: 'lbl' }, 'Time (server time)', when), h('label', { class: 'lbl' }, 'Threads (1–20)', thr)),
+    h('p', { class: 'muted', text: info })], sMsg, sBtn, async () => {
+    const threads = Number(thr.value);
+    if (!Number.isInteger(threads) || threads < 1 || threads > 20) throw new Error('Threads must be a whole number from 1 to 20.');
+    await api('/api/schedule', { method: 'PUT', body: sch.supported ? { enabled: en.checked, time: when.value, threads } : { threads } });
+    setTimeout(() => render(), 900);
+  }, 'Saved.'));
+
+  /* scanner paths */
+  const res = field('Resolvers file', 'text', { value: cfg.values.RESOLVER_PATH, autocomplete: 'off' });
+  const wl = field('Wordlist file', 'text', { value: cfg.values.WORDLIST_PATH, autocomplete: 'off' });
+  const pMsg = message(); const pBtn = h('button', { class: 'btn', type: 'submit', text: 'Save' });
+  const pathsCard = card('Scanner', form([res.el, wl.el], pMsg, pBtn, () => {
+    const values = {};
+    if (res.input.value.trim() !== cfg.values.RESOLVER_PATH) values.RESOLVER_PATH = res.input.value.trim();
+    if (wl.input.value.trim() !== cfg.values.WORDLIST_PATH) values.WORDLIST_PATH = wl.input.value.trim();
+    if (!Object.keys(values).length) throw new Error('Nothing to save.');
+    return putSettings(values).then(() => { setTimeout(() => render(), 900); });
+  }, 'Saved. Applies from the next scan.'));
+
+  /* API keys */
+  const keys = [['SHODAN_API_KEY', 'Shodan'], ['CHAOS_API_KEY', 'Chaos'], ['GITHUB_TOKEN', 'GitHub token'], ['DNSDUMPSTER_API_KEY', 'DNSDumpster']]
+    .map(([k, l]) => ({ k, f: secretField(l, cfg.secrets[k]) }));
+  const kMsg = message(); const kBtn = h('button', { class: 'btn', type: 'submit', text: 'Save' });
+  const keysCard = card('API keys', form([...keys.map((x) => x.f.el), h('p', { class: 'muted', text: 'Saved keys are never displayed again. Type a new value to replace one.' })], kMsg, kBtn, async () => {
+    const values = {}; keys.forEach((x) => { if (typed(x.f.input)) values[x.k] = typed(x.f.input); });
+    if (!Object.keys(values).length) throw new Error('Nothing to save.');
+    await putSettings(values); keys.forEach((x) => { x.f.input.value = ''; setTimeout(() => render(), 900); });
+  }, 'Saved. Applies from the next scan.'));
+
+  /* database */
+  const mongo = secretField('MongoDB URI', cfg.secrets.MONGO_URI);
+  const dMsg = message(); const dBtn = h('button', { class: 'btn', type: 'submit', text: 'Save' });
+  const dbCard = card('Database', form([mongo.el], dMsg, dBtn, async () => {
+    if (!typed(mongo.input)) throw new Error('Nothing to save.');
+    await putSettings({ MONGO_URI: typed(mongo.input) }); mongo.input.value = ''; S.tree = null;
+  }, 'Saved. The interface reconnects now; scans use it from their next start.'));
+
+  /* tools */
+  const toolsCard = card('External tools', ...Object.entries(cfg.tools).map(([n, ok]) => h('div', { class: 'kv' }, h('span', { class: 'mono', text: n }), h('span', {}, h('span', { class: 'chip ' + (ok ? 'c2' : 'c4'), text: ok ? 'Installed' : 'Not found' })))));
+
+  /* security */
   const cur = field('Current password', 'password', { autocomplete: 'current-password', required: true });
   const np = field('New password (at least 10 characters)', 'password', { autocomplete: 'new-password', required: true, minlength: 10 });
   const np2 = field('Confirm new password', 'password', { autocomplete: 'new-password', required: true });
-  const btn = h('button', { class: 'btn', type: 'submit', text: 'Update password' });
-  const form = h('form', { class: 'form', onsubmit: async (ev) => {
-    ev.preventDefault(); show(msg, '', '');
-    if (np.input.value !== np2.input.value) return show(msg, 'err', 'The new passwords do not match.');
-    btn.disabled = true;
-    try { await api('/api/auth/change-password', { method: 'POST', body: { current_password: cur.input.value, new_password: np.input.value } }); form.reset(); show(msg, 'ok', 'Password updated. Other sessions were signed out.'); }
-    catch (e) { if (!e.handled) show(msg, 'err', e.status === 401 ? 'The current password is wrong.' : authError(e)); }
-    btn.disabled = false;
-  } }, cur.el, np.el, np2.el, msg, btn, h('p', { class: 'muted', text: 'Sessions expire automatically after a few hours. Changing the password signs out every other session.' }));
+  const wMsg = message(); const wBtn = h('button', { class: 'btn', type: 'submit', text: 'Update password' });
+  const secForm = h('form', { class: 'form full', onsubmit: async (ev) => {
+    ev.preventDefault();
+    if (np.input.value !== np2.input.value) return show(wMsg, 'err', 'The new passwords do not match.');
+    const ok = await submitTo(wMsg, wBtn, () => api('/api/auth/change-password', { method: 'POST', body: { current_password: cur.input.value, new_password: np.input.value } })
+      .catch((e) => { if (e.status === 401 && e.data.detail === 'invalid_credentials') e.message = 'The current password is wrong.'; if (e.status === 429) e.message = authError(e); throw e; }),
+      'Password updated. Other sessions were signed out.');
+    if (ok) secForm.reset();
+  } }, cur.el, np.el, np2.el, wMsg, wBtn, h('p', { class: 'muted', text: 'Sessions expire automatically after a few hours. Changing the password signs out every other session.' }));
+  const securityCard = card('Security', secForm);
+
   view.replaceChildren(pageHead('Settings', h('span', { class: 'crumbs', text: 'Account and scanner configuration' })),
-    h('div', { class: 'alert warn', text: 'Schedule, scan threads, API keys and paths arrive in the next update.' }),
-    h('div', { class: 'card panel' }, h('h2', { text: 'Security' }), form));
+    h('div', { class: 'cols' }, h('div', { class: 'grow stack' }, scheduleCard, pathsCard, keysCard, dbCard, securityCard), h('div', { class: 'rail' }, toolsCard)));
 }
 
 /* ------------------------------ render ------------------------------ */
@@ -676,7 +872,7 @@ async function render() {
   if (first === 'all' || first === 'c') return listView(token);
   if (first === 'targets') return targetsView(token);
   if (first === 'notifications') return notificationsView(token);
-  if (first === 'settings') return settingsView();
+  if (first === 'settings') return settingsView(token);
   view.replaceChildren(pageHead('Not found'), stateBox('', 'That page does not exist.'));
 }
 

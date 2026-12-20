@@ -27,7 +27,29 @@ import pymongo  # noqa: E402
 
 pymongo.MongoClient = mongomock.MongoClient
 
-from web import auth, db  # noqa: E402
+from web import auth, cron, db  # noqa: E402
+
+# Preview only: a crontab kept in memory, and a "scan" that just waits 25 seconds.
+SLEEPER = os.path.join(TMP, "demo_scan.py")
+with open(SLEEPER, "w") as f:
+    f.write("import time\ntime.sleep(25)\n")
+os.environ.setdefault("WATCHTOWER_MAIN_SCRIPT", SLEEPER)
+
+
+class MemoryCrontab:
+    text = ""
+
+    def available(self):
+        return True
+
+    def read(self):
+        return self.text
+
+    def write(self, text):
+        self.text = text
+
+
+cron.set_backend(MemoryCrontab())
 
 with open(os.environ["WATCHTOWER_TARGETS"], "w") as f:
     f.write("targets:\n  - name: company1\n    domains:\n      - example.com\n      - example.org\n"

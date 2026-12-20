@@ -326,3 +326,19 @@ def export_csv(pairs, q="", new_hours=None):
                 yield flush()
 
     yield flush()
+
+
+# ----------------------------- removal ----------------------------- #
+
+def drop_domain(company_key, domain_key):
+    """Delete a domain's stored results and change log."""
+    database = get_client()[f"{company_key}_db"]
+    database.drop_collection(f"{domain_key}_httpx_results")
+    database.drop_collection(f"{domain_key}_update_logs")
+    invalidate_catalog()
+
+
+def drop_company(company_key):
+    """Delete a company's whole database."""
+    get_client().drop_database(f"{company_key}_db")
+    invalidate_catalog()

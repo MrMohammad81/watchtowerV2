@@ -15,11 +15,11 @@ Open http://127.0.0.1:8000/ for the web interface (it needs a modern browser; it
 |---|---|
 | Overview | totals, latest subdomains, recent changes, which notification channels are configured |
 | Company / domain (sidebar tree) | tabs Subdomains, New (24h), Updates; one search box, sortable columns, pagination, details panel, CSV export |
-| Targets | companies and domains with counts (read-only for now) |
-| Notifications | which channels are configured (read-only for now) |
-| Settings | change password (the rest comes in the next update) |
+| Targets | add a company with its domains, add or remove domains, delete a company |
+| Notifications | Telegram bot token and chat ID, Discord webhook URL |
+| Settings | daily schedule and threads, resolver and wordlist paths, API keys, MongoDB address, external tool check, change password |
 
-The "Run scan" button, adding and removing targets, and editing notification and scan settings arrive in the next update.
+"Run scan" / "Stop scan" in the top bar start and stop a scan (the same `run_scan.py` that cron uses).
 The page address keeps the search, sort and page, so a refresh or a copied link shows the same view.
 
 ### Preview with sample data
@@ -79,6 +79,13 @@ unchanged: state-changing requests whose `Origin` differs from `Host` are refuse
 | `GET /api/updates` | changes: `company`, `domain`, `q`, `field`, `page`, `per_page` |
 | `GET /api/export.csv` | all matches as CSV (`new_only=true` for the last 24 h) |
 | `GET /api/scan/status` | running / last result |
+| `POST /api/scan/start` `stop` | run or stop a scan (409 if one is already running / none is running) |
+| `POST /api/targets` `{name, domains}` | add a company |
+| `POST /api/targets/{company}/domains` `{domain}` | add a domain |
+| `DELETE /api/targets/{company}/domains/{domain}` | remove a domain and its stored data |
+| `DELETE /api/targets/{company}` | delete a company and its stored data |
+| `GET` `PUT /api/schedule` | `{enabled, time "HH:MM", threads}` (cron needs Linux/macOS; threads work everywhere) |
+| `GET` `PUT /api/settings` | `{values: {...}}`; secrets are never returned, only whether they are set |
 
 Leave `company` out for every company, `domain` out for every domain of the company.
 `sort` is one of `url status title size first_seen last_change`.
@@ -93,6 +100,16 @@ size:>10kb   size:1k-5k   bruteforce:true   -status:404   admin
 Terms are combined with AND, a leading `-` negates, values are matched
 literally. Plain words match URL, title, tech or status. On `/api/updates`,
 `status:`, `tech:`, `title:` match what the field changed to.
+
+## Changing targets and settings
+
+- Targets are written to `data/targets.yml` (YAML comments are not kept when it is rewritten) and
+  removals also delete the data in MongoDB. Removing is refused while a scan is running.
+  Domains may be pasted as URLs (`https://Example.com/path` becomes `example.com`).
+- The schedule is one marked block in the crontab of the user running the server; the rest of the crontab is
+  untouched. The block contains the `PATH` of the server process, so start the web server from a shell
+  where the scan tools (httpx, puredns ...) are found. The thread count is not in the cron line.
+- Notification, key and path settings are saved to `data/runtime.json` and apply from the next scan.
 
 ## Notes
 

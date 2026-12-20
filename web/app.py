@@ -7,7 +7,7 @@ signed-in session.
 import os
 import re
 from contextlib import asynccontextmanager
-from typing import Literal, Optional
+from typing import Dict, List, Literal, Optional, Union
 from urllib.parse import urlparse
 
 import pymongo.errors
@@ -16,8 +16,9 @@ from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict
 
+from config import runtime_config
 from core import run_control
-from web import auth, db, notify, search
+from web import auth, cron, db, notify, scan, search, settings_api, targets
 
 COOKIE = "wt_session"
 STATIC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
@@ -73,6 +74,25 @@ class ResetConfirmBody(Body):
     new_password: str
 
 
+class CompanyBody(Body):
+    name: str
+    domains: List[str] = []
+
+
+class DomainBody(Body):
+    domain: str
+
+
+class ScheduleBody(Body):
+    enabled: Optional[bool] = None
+    time: Optional[str] = None
+    threads: Optional[int] = None
+
+
+class SettingsBody(Body):
+    values: Dict[str, Union[str, int]]
+
+
 def create_app(announce=None):
     state = State()
     if announce:
@@ -122,6 +142,18 @@ def create_app(announce=None):
     @app.exception_handler(search.SearchError)
     async def bad_search(request, exc):
         return JSONResponse({"detail": "bad_search", "message": str(exc)}, status_code=400)
+
+    @app.exception_handler(targets.TargetError)
+    async def target_error(request, exc):
+        return JSONResponse({"detail": exc.code, "message": exc.message}, status_code=exc.status)
+
+    @app.exception_handler(scan.ScanError)
+    async def scan_error(request, exc):
+        return JSONResponse({"detail": exc.code, "message": exc.message}, status_code=exc.status)
+
+    @app.exception_handler(cron.CronError)
+    async def cron_error(request, exc):
+        return JSONResponse({"detail": "cron_failed", "message": str(exc)}, status_code=500)
 
     @app.exception_handler(auth.AuthError)
     async def bad_auth(request, exc):
@@ -298,6 +330,78 @@ def create_app(announce=None):
     @app.get("/api/scan/status")
     def scan_status(user: str = Depends(current_user)):
         return run_control.get_status()
+
+    # ----------------------------- changes ----------------------------- #
+
+    def invalid(message):
+        return JSONResponse({"detail": "invalid_input", "message": message}, status_code=400)
+
+    @app.post("/api/targets", status_code=201)
+    def create_target(body: CompanyBody, user: str = Depends(current_user)):
+        return targets.add_company(body.name, body.domains)
+
+    @app.post("/api/targets/{company}/domains", status_code=201)
+    def create_domain(company: str, body: DomainBody, user: str = Depends(current_user)):
+        return targets.add_domain(company, body.domain)
+
+    @app.delete("/api/targets/{company}/domains/{domain}")
+    def delete_domain(company: str, domain: str, user: str = Depends(current_user)):
+        return targets.remove_domain(company, domain)
+
+    @app.delete("/api/targets/{company}")
+    def delete_company(company: str, user: str = Depends(current_user)):
+        return targets.delete_company(company)
+
+    def schedule_view():
+        info = cron.get()
+        info["threads"] = settings_api.view()["values"]["THREADS"]
+        return info
+
+    @app.get("/api/schedule")
+    def get_schedule(user: str = Depends(current_user)):
+        return schedule_view()
+
+    @app.put("/api/schedule")
+    def put_schedule(body: ScheduleBody, user: str = Depends(current_user)):
+        if body.threads is not None:
+            try:
+                runtime_config.validate("THREADS", body.threads)
+            except ValueError as e:
+                return invalid(str(e))
+
+        if body.enabled is not None or body.time is not None:
+            current = cron.get()
+            if not current["supported"]:
+                return JSONResponse({"detail": "cron_unsupported",
+                                     "message": "cron is not available on this computer"}, status_code=501)
+            hhmm = body.time or current["time"] or "03:00"
+            if not cron.TIME_RE.match(hhmm):
+                return invalid("Time must look like 03:30")
+            cron.set_schedule(current["enabled"] if body.enabled is None else body.enabled, hhmm)
+
+        if body.threads is not None:
+            runtime_config.save({"THREADS": body.threads})
+        return schedule_view()
+
+    @app.post("/api/scan/start", status_code=202)
+    def scan_start(user: str = Depends(current_user)):
+        return scan.start()
+
+    @app.post("/api/scan/stop")
+    def scan_stop(user: str = Depends(current_user)):
+        scan.stop()
+        return {"ok": True}
+
+    @app.get("/api/settings")
+    def get_settings(user: str = Depends(current_user)):
+        return settings_api.view()
+
+    @app.put("/api/settings")
+    def put_settings(body: SettingsBody, user: str = Depends(current_user)):
+        try:
+            return settings_api.update(body.values)
+        except ValueError as e:
+            return invalid(str(e))
 
     # ----------------------------- pages ----------------------------- #
 
