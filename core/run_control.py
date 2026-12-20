@@ -1,4 +1,17 @@
-import fcntl
+"""
+Shared scan control: lock, state file, status and stop.
+
+Used by run_scan.py (cron and the UI's Run scan button) and, later, by the
+web backend. Only one scan can run at a time: the running scan holds an
+exclusive flock on data/run/scan.lock, and the OS releases it automatically if
+the process dies, so a crash can never leave the scanner "stuck".
+
+State lives in data/run/scan_state.json (written atomically).
+"""
+try:
+    import fcntl
+except ImportError:  # Windows: scanning is Linux/macOS only, the web UI can still run
+    fcntl = None
 import json
 import os
 import signal
@@ -23,7 +36,13 @@ def _ensure_dir():
 # ----------------------------- lock ----------------------------- #
 
 def acquire(retries=3, delay=0.2):
-    
+    """
+    Take the scan lock. Returns an open file descriptor that must stay open for
+    as long as the scan runs, or None if another scan holds the lock.
+    A few short retries cover the moment a status check briefly holds the lock.
+    """
+    if fcntl is None:
+        raise RuntimeError("Scan control needs Linux or macOS")
     _ensure_dir()
     fd = os.open(LOCK_FILE, os.O_RDWR | os.O_CREAT, 0o600)
 
@@ -41,6 +60,8 @@ def acquire(retries=3, delay=0.2):
 
 def lock_is_held():
     """True if some process currently holds the scan lock."""
+    if fcntl is None:
+        return False
     _ensure_dir()
     fd = os.open(LOCK_FILE, os.O_RDWR | os.O_CREAT, 0o600)
     try:
@@ -89,7 +110,11 @@ def update_state(**changes):
 # ----------------------------- status / stop ----------------------------- #
 
 def get_status():
-    
+    """
+    What the UI shows. `running` comes from the lock, not from the state file,
+    so a scan that died without cleaning up is reported as failed instead of
+    running forever.
+    """
     state = read_state()
     running = lock_is_held()
 
@@ -132,7 +157,11 @@ def get_status():
 
 
 def request_stop():
-    
+    """
+    Ask the running scan to stop. Returns True if a stop signal was sent,
+    False if nothing is running. The runner then stops the scan and records
+    the result as "stopped".
+    """
     status = get_status()
     pid = status["pid"]
 

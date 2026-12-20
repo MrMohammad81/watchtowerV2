@@ -1,3 +1,14 @@
+"""
+Runtime overrides for config/settings.py.
+
+data/runtime.json holds the values the Watchtower web UI edits (notification
+channels, threads, API keys, paths). settings.py applies them when it is
+imported, so every new scan process picks up the latest values. Values that
+are missing from the file keep the defaults written in settings.py.
+
+The file can contain secrets: it is written atomically with mode 0600 and it
+is git-ignored. This module only uses the standard library.
+"""
 import json
 import os
 import sys
@@ -100,7 +111,8 @@ def save(updates):
 
     fd, tmp_path = tempfile.mkstemp(dir=directory, prefix=".runtime-", suffix=".tmp")
     try:
-        os.fchmod(fd, 0o600)
+        if hasattr(os, "fchmod"):  # not available on Windows
+            os.fchmod(fd, 0o600)
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             json.dump(merged, f, indent=2, sort_keys=True)
             f.flush()

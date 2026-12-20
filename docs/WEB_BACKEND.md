@@ -1,4 +1,4 @@
-# Web backend
+# Web backend and interface
 
 ```
 pip install -r requirements-web.txt
@@ -6,6 +6,36 @@ python3 run_web.py                    # http://127.0.0.1:8000
 ```
 
 Add `data/auth.json` to `.gitignore` (it holds the password hash and the session signing key).
+
+Open http://127.0.0.1:8000/ for the web interface (it needs a modern browser; it works on phones too).
+
+## Interface
+
+| Page | What it does |
+|---|---|
+| Overview | totals, latest subdomains, recent changes, which notification channels are configured |
+| Company / domain (sidebar tree) | tabs Subdomains, New (24h), Updates; one search box, sortable columns, pagination, details panel, CSV export |
+| Targets | companies and domains with counts (read-only for now) |
+| Notifications | which channels are configured (read-only for now) |
+| Settings | change password (the rest comes in the next update) |
+
+The "Run scan" button, adding and removing targets, and editing notification and scan settings arrive in the next update.
+The page address keeps the search, sort and page, so a refresh or a copied link shows the same view.
+
+### Preview with sample data
+
+```
+pip install -r requirements-dev.txt
+python3 tests/dev_server.py            # http://127.0.0.1:8001  (demo / demo-password-1)
+```
+
+No MongoDB and no scan needed; the data disappears when it stops.
+
+### Windows
+
+The web interface runs on Windows. Install Python 3 from python.org and tick "Add python.exe to PATH",
+then `py -m pip install -r requirements-web.txt` and `py run_web.py`. If Windows opens the Microsoft Store
+instead, Python is not installed yet. Scanning itself (`run_scan.py`, puredns, massdns ...) needs Linux or macOS.
 
 ## First run
 
@@ -26,7 +56,7 @@ Password reset from the login page sends a six-digit code (valid 10 minutes,
 
 ## Sessions
 
-Sessions last 6 hours (`WATCHTOWER_SESSION_HOURS` changes it). The cookie is
+Sessions last 6 hours (`WATCHTOWER_SESSION_HOURS` changes it). After that the next click shows the sign-in page with a notice and, once you sign in, returns to the page you were on. The cookie is
 HttpOnly and SameSite=Strict, and `Secure` when the request came over HTTPS.
 Five wrong logins from one address lock it out for 10 minutes. Changing the
 password signs out every other session.

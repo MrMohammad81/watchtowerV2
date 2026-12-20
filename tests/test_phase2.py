@@ -144,7 +144,7 @@ class SetupAndLoginTests(unittest.TestCase):
         cookie = r.headers["set-cookie"].lower()
         self.assertIn("httponly", cookie)
         self.assertIn("samesite=strict", cookie)
-        self.assertIn("max-age=21600", cookie)
+        self.assertIn("max-age=108000", cookie)
         self.assertEqual(client.get("/api/tree").status_code, 200)
         client.post("/api/auth/logout")
         self.assertEqual(client.get("/api/tree").status_code, 401)

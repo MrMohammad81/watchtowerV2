@@ -13,12 +13,16 @@ from urllib.parse import urlparse
 import pymongo.errors
 from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response
 from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict
 
 from core import run_control
 from web import auth, db, notify, search
 
 COOKIE = "wt_session"
+STATIC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
+CSP = ("default-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'; "
+       "form-action 'self'; frame-ancestors 'none'")
 SETUP_TRIES = 5
 
 
@@ -102,6 +106,7 @@ def create_app(announce=None):
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["X-Frame-Options"] = "DENY"
         response.headers["Referrer-Policy"] = "no-referrer"
+        response.headers["Content-Security-Policy"] = CSP
         if request.url.path.startswith("/api"):
             response.headers["Cache-Control"] = "no-store"
         return response
@@ -129,7 +134,8 @@ def create_app(announce=None):
 
     def set_session(request, response):
         secure = request.url.scheme == "https" or request.headers.get("x-forwarded-proto") == "https"
-        response.set_cookie(COOKIE, auth.make_token(), max_age=int(auth.SESSION_HOURS * 3600),
+        # The cookie outlives the signed session by a day so the server can tell "expired" from "never signed in".
+        response.set_cookie(COOKIE, auth.make_token(), max_age=int(auth.SESSION_HOURS * 3600) + 86400,
                             httponly=True, samesite="strict", secure=secure, path="/")
 
     def too_many(seconds):
@@ -297,11 +303,10 @@ def create_app(announce=None):
 
     @app.get("/", response_class=HTMLResponse)
     def index():
-        static_index = os.path.join(os.path.dirname(__file__), "static", "index.html")
-        if os.path.exists(static_index):
-            with open(static_index, "r", encoding="utf-8") as f:
-                return f.read()
-        return "<!doctype html><title>Watchtower</title><p>Watchtower API is running. The web interface is added in the next phase.</p>"
+        with open(os.path.join(STATIC_DIR, "index.html"), "r", encoding="utf-8") as f:
+            return f.read()
+
+    app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 
     return app
 
