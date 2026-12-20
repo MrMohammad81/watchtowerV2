@@ -1,4 +1,1 @@
--r requirements.txt
--r requirements-web.txt
-httpx
 mongomock

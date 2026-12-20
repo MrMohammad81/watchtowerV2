@@ -12,3 +12,8 @@ GITHUB_TOKEN = "your_github_token"
 DNSDUMPSTER_API_KEY = "DNSDUMPSTER_API_KEY"
 WORDLIST_PATH = os.path.join(BASE_DIR, 'config', 'wordlist.txt')
 RESOLVER_PATH = os.path.join(BASE_DIR, 'config', 'resolver.txt')
+
+# --- Runtime overrides ---
+from config import runtime_config as _runtime_config
+
+globals().update(_runtime_config.load())
