@@ -2,8 +2,12 @@ import requests
 import os
 import time
 import socket
+import threading
 from utils import logger
 from config import settings
+
+# getaddrinfo is process-wide, so only one thread may patch it at a time.
+_ipv4_lock = threading.Lock()
 
 # --- TelegramNotifier with Forced IPv4 ---
 class TelegramNotifier:
@@ -14,16 +18,17 @@ class TelegramNotifier:
 
     def _force_ipv4_request(self, func, *args, **kwargs):
         """Force requests to use IPv4"""
-        original_getaddrinfo = socket.getaddrinfo
+        with _ipv4_lock:
+            original_getaddrinfo = socket.getaddrinfo
 
-        def forced_ipv4_getaddrinfo(host, port, family=0, socktype=0, proto=0, flags=0):
-            return original_getaddrinfo(host, port, socket.AF_INET, socktype, proto, flags)
+            def forced_ipv4_getaddrinfo(host, port, family=0, socktype=0, proto=0, flags=0):
+                return original_getaddrinfo(host, port, socket.AF_INET, socktype, proto, flags)
 
-        socket.getaddrinfo = forced_ipv4_getaddrinfo
-        try:
-            return func(*args, **kwargs)
-        finally:
-            socket.getaddrinfo = original_getaddrinfo
+            socket.getaddrinfo = forced_ipv4_getaddrinfo
+            try:
+                return func(*args, **kwargs)
+            finally:
+                socket.getaddrinfo = original_getaddrinfo
 
     def send(self, message, retries=3, timeout=20, delay=5):
         url = f"{self.base_url}/sendMessage"

@@ -5,7 +5,7 @@ import subprocess
 import os
 import sys
 from datetime import datetime, timedelta
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from core.domain_processor import DomainProcessor
 from core.subdomain_fetcher import SubdomainFetcher
 from database.mongo_manager import MongoManager
@@ -94,25 +94,41 @@ def process_domain(domain, program_name):
     fetcher_results = fetcher.run_all(domain)
 
     if not fetcher_results:
-        logger.warning(f"⚠️ No subdomains found for {domain}")
-        return
+        logger.warning(f"⚠️ No passive results for {domain}; continuing with bruteforce")
 
     processor = DomainProcessor(domain, program_name)
     processor.process(fetcher_results)
 
 
-def process_program_targets(program):
-    program_name = program['name']
-    domains = program.get('domains', [])
+def collect_jobs(programs):
+    """Flatten the targets file into (domain, program name) pairs."""
+    jobs = []
+    for program in programs or []:
+        program_name = program['name']
+        domains = program.get('domains') or []
+        if not domains:
+            logger.warning(f"⚠️ No domains found for program: {program_name}")
+            continue
+        jobs.extend((domain, program_name) for domain in domains)
+    return jobs
 
-    if not domains:
-        logger.warning(f"⚠️ No domains found for program: {program_name}")
-        return
 
-    logger.info(f"🚀 Processing program: {program_name}")
-
-    with ThreadPoolExecutor(max_workers=settings.THREADS) as executor:
-        executor.map(lambda domain: process_domain(domain, program_name), domains)
+def scan_targets(programs, threads):
+    """
+    Scan every domain with one pool of `threads` workers.
+    A failing domain does not stop the others. Returns the failed domains.
+    """
+    failed = []
+    with ThreadPoolExecutor(max_workers=threads) as executor:
+        futures = {executor.submit(process_domain, domain, program_name): domain
+                   for domain, program_name in collect_jobs(programs)}
+        for future in as_completed(futures):
+            try:
+                future.result()
+            except Exception as e:
+                logger.error(f"❌ Scan of {futures[future]} failed: {e!r}")
+                failed.append(futures[future])
+    return failed
 
 
 def main_cli():
@@ -191,9 +207,8 @@ def main_cli():
     # Batch scan from targets file
     if args.targets_file:
         programs = parse_targets_file(args.targets_file)
-        with ThreadPoolExecutor(max_workers=settings.THREADS) as executor:
-            executor.map(process_program_targets, programs)
-        sys.exit(0)
+        failed = scan_targets(programs, settings.THREADS)
+        sys.exit(1 if failed else 0)
 
     parser.error("❌ You must provide --targets-file, -u, --programs, --domains, --show-* or --drop")
     sys.exit(1)

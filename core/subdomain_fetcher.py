@@ -254,7 +254,7 @@ class SubdomainFetcher:
 
     def from_wayback(self, domain):
         logger.info(f"[Wayback Machine] Fetching subdomains for {domain}")
-        url = f"https://web.archive.org/cdx/search/cdx?url=*.{domain}&collaps=urlkey&fl=original"
+        url = f"https://web.archive.org/cdx/search/cdx?url=*.{domain}&collapse=urlkey&fl=original"
         try:
             response = self.session.get(url, timeout=30)
             if response.status_code != 200:
@@ -284,7 +284,6 @@ class SubdomainFetcher:
         all_subdomains.update(self.from_github_subdomains(domain))
         all_subdomains.update(self.from_shodan(domain))
         all_subdomains.update(self.from_urlscan(domain))
-        all_subdomains.update(self.from_dnsdumpster(domain))
         all_subdomains.update(self.from_rapiddns(domain))
         all_subdomains.update(self.from_subdomain_center(domain))
         all_subdomains.update(self.from_chaos(domain))

@@ -37,7 +37,9 @@ class DomainProcessor:
         # Update MongoDB and get changes
         changes = self.mongo.update_httpx(httpx_results)
 
-        if is_first_scan:
+        if is_first_scan and not httpx_results:
+            logger.warning(f"⚠️ Nothing found for {self.domain}")
+        elif is_first_scan:
             self.notification_manager.notify_first_scan(count_results, httpx_results)
             logger.success(f"✅ First scan for {self.domain} completed. Subdomains found: {count_results}")
         else:
