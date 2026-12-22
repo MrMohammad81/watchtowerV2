@@ -1,0 +1,9 @@
+# Example of the format. Watchtower's real list is data/targets.yml (edited from the Targets page).
+targets:
+  - name: company1
+    domains:
+      - example.com
+      - example.org
+  - name: company2
+    domains:
+      - test.com

@@ -1,3 +1,19 @@
+#!/usr/bin/env python3
+"""
+Run Watchtower scans under a lock, and control them.
+
+    python3 run_scan.py --trigger cron      # what the cron job runs
+    python3 run_scan.py --trigger manual    # what the UI's "Run scan" runs
+    python3 run_scan.py --status            # print the scan status as JSON
+    python3 run_scan.py --stop              # stop the running scan
+
+Only one scan runs at a time. If a scan is already running (started by cron or
+by hand), a new run exits immediately with code 75 and does nothing, so a
+scheduled run is skipped while a scan is still going.
+
+The thread count comes from settings (data/runtime.json overrides
+config/settings.py); --threads overrides it for one run.
+"""
 import argparse
 import json
 import os
@@ -9,7 +25,7 @@ import time
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, BASE_DIR)
 
-from core import run_control  # noqa: E402
+from core import preflight, run_control  # noqa: E402
 
 EXIT_ALREADY_RUNNING = 75
 STOP_GRACE_SECONDS = 20
@@ -31,8 +47,19 @@ def run_scan(args):
         print("A scan is already running; skipping this run.")
         return EXIT_ALREADY_RUNNING
 
-    
+    # The scanner process inherits the lock, so it stays held until the scan
+    # itself ends, even if this runner is killed.
     os.set_inheritable(lock_fd, True)
+
+    reasons = [] if os.environ.get("WATCHTOWER_SKIP_RUNNER_PREFLIGHT") else preflight.problems(args.targets_file)
+    if reasons:
+        now = run_control.utc_now()
+        run_control.update_state(status="idle", pid=None, started_at=None, trigger=None, threads=None,
+                                 last_result="failed", last_exit_code=None, last_error=" ".join(reasons),
+                                 last_started_at=now, last_finished_at=now, last_trigger=args.trigger, last_duration_sec=0)
+        os.close(lock_fd)
+        print("Scan not started: " + " ".join(reasons))
+        return 1
 
     threads = args.threads or settings.THREADS
     targets_file = args.targets_file or os.path.join(BASE_DIR, "data", "targets.yml")
@@ -64,7 +91,8 @@ def run_scan(args):
         threads=threads,
     )
 
-    
+    # New session: the scanner and every tool it starts share one process
+    # group, so a stop can end all of them together.
     child = subprocess.Popen(cmd, cwd=BASE_DIR, start_new_session=True, pass_fds=[lock_fd])
     holder["child"] = child
 
@@ -97,6 +125,7 @@ def run_scan(args):
         trigger=None,
         threads=None,
         last_result=result,
+        last_error=None,
         last_exit_code=exit_code,
         last_started_at=started_at,
         last_finished_at=run_control.utc_now(),

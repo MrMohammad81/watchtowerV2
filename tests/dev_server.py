@@ -34,6 +34,8 @@ SLEEPER = os.path.join(TMP, "demo_scan.py")
 with open(SLEEPER, "w") as f:
     f.write("import time\ntime.sleep(25)\n")
 os.environ.setdefault("WATCHTOWER_MAIN_SCRIPT", SLEEPER)
+os.environ.setdefault("WATCHTOWER_SKIP_TOOL_CHECK", "1")
+os.environ.setdefault("WATCHTOWER_SKIP_RUNNER_PREFLIGHT", "1")
 
 
 class MemoryCrontab:
@@ -80,7 +82,11 @@ def make(domain, count):
 
 
 client = db.get_client()
-for company, domain, count in [("company1", "example.com", 83), ("company1", "example.org", 41), ("company2", "test.com", 17)]:
+SEED = [] if os.environ.get("WATCHTOWER_DEMO_EMPTY") else [("company1", "example.com", 83), ("company1", "example.org", 41), ("company2", "test.com", 17)]
+if not SEED:   # an empty installation, to see the first-run experience
+    with open(os.environ["WATCHTOWER_TARGETS"], "w") as f:
+        f.write("targets: []\n")
+for company, domain, count in SEED:
     key = domain.replace(".", "_")
     docs = make(domain, count)
     client[f"{company}_db"][f"{key}_httpx_results"].insert_many(docs)
@@ -92,7 +98,7 @@ for company, domain, count in [("company1", "example.com", 83), ("company1", "ex
                                          {"status": {"old": "200", "new": "404"}, "tech": {"old": [], "new": ["apache"]}}])})
     client[f"{company}_db"][f"{key}_update_logs"].insert_many(logs)
 
-if not auth.has_user():
+if not auth.has_user() and not os.environ.get("WATCHTOWER_DEMO_FRESH"):
     auth.create_user("demo", "demo-password-1")
 
 if __name__ == "__main__":

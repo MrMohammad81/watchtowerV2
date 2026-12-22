@@ -5,7 +5,7 @@ import sys
 import threading
 import time
 
-from core import run_control
+from core import preflight, run_control
 
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -21,6 +21,10 @@ def start():
         raise ScanError(501, "scan_unsupported", "Scanning needs Linux or macOS (use WSL2 on Windows).")
     if run_control.lock_is_held():
         raise ScanError(409, "scan_running", "A scan is already running.")
+
+    reasons = preflight.problems()
+    if reasons:
+        raise ScanError(409, "cannot_scan", " ".join(reasons))
 
     os.makedirs(run_control.RUN_DIR, mode=0o700, exist_ok=True)
     log_path = os.path.join(run_control.RUN_DIR, "manual.log")

@@ -17,13 +17,16 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict
 
 from config import runtime_config
-from core import run_control
-from web import auth, cron, db, notify, scan, search, settings_api, targets
+import time
+
+from core import preflight, run_control
+from web import auth, cron, db, notify, onboarding, scan, search, settings_api, targets, updater
 
 COOKIE = "wt_session"
 STATIC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
-CSP = ("default-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'; "
-       "form-action 'self'; frame-ancestors 'none'")
+CSP = ("default-src 'self'; style-src 'self' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; "
+       "img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'")
+SETUP_CODE_FILE = "setup_code"
 SETUP_TRIES = 5
 
 
@@ -98,15 +101,32 @@ def create_app(announce=None):
     if announce:
         state.announce = announce
 
+    def code_file():
+        return os.path.join(run_control.RUN_DIR, SETUP_CODE_FILE)
+
+    def forget_setup_code():
+        state.setup_code = None
+        try:
+            os.remove(code_file())
+        except OSError:
+            pass
+
     def issue_setup_code():
         state.setup_code = auth.new_setup_code()
         state.setup_failures = 0
+        # also kept in a private file so the installer can show it at the end of the installation
+        os.makedirs(run_control.RUN_DIR, mode=0o700, exist_ok=True)
+        fd = os.open(code_file(), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w") as f:
+            f.write(state.setup_code + "\n")
         state.announce(state.setup_code)
 
     @asynccontextmanager
     async def lifespan(app):
         if not auth.has_user():
             issue_setup_code()
+        else:
+            forget_setup_code()
         yield
 
     # The API schema is not published: it would describe every route to strangers.
@@ -149,6 +169,10 @@ def create_app(announce=None):
 
     @app.exception_handler(scan.ScanError)
     async def scan_error(request, exc):
+        return JSONResponse({"detail": exc.code, "message": exc.message}, status_code=exc.status)
+
+    @app.exception_handler(updater.UpdateError)
+    async def update_error(request, exc):
         return JSONResponse({"detail": exc.code, "message": exc.message}, status_code=exc.status)
 
     @app.exception_handler(cron.CronError)
@@ -202,7 +226,8 @@ def create_app(announce=None):
             return JSONResponse({"detail": "bad_setup_code"}, status_code=403)
 
         auth.create_user(body.username, body.password)
-        state.setup_code = None
+        forget_setup_code()
+        onboarding.start()
         response = JSONResponse({"username": body.username})
         set_session(request, response)
         return response
@@ -285,10 +310,22 @@ def create_app(announce=None):
     def tree(user: str = Depends(current_user)):
         return {"companies": db.tree()}
 
+    ready_cache = {"at": 0.0, "problems": []}
+
+    def scan_view():
+        """Scan status plus the reasons (if any) a scan cannot start. The checks are cached for 15 seconds."""
+        if time.monotonic() - ready_cache["at"] > 15:
+            ready_cache["problems"] = preflight.problems()
+            ready_cache["at"] = time.monotonic()
+        return {**run_control.get_status(), "problems": ready_cache["problems"]}
+
+    app.state.scan_view = scan_view
+    app.state.ready_cache = ready_cache
+
     @app.get("/api/overview")
     def overview(user: str = Depends(current_user)):
         data = db.overview()
-        data["scan"] = run_control.get_status()
+        data["scan"] = scan_view()
         data["notifications"] = {c: notify.is_configured(c) for c in notify.CHANNELS}
         return data
 
@@ -329,19 +366,43 @@ def create_app(announce=None):
 
     @app.get("/api/scan/status")
     def scan_status(user: str = Depends(current_user)):
-        return run_control.get_status()
+        return scan_view()
 
     # ----------------------------- changes ----------------------------- #
 
     def invalid(message):
         return JSONResponse({"detail": "invalid_input", "message": message}, status_code=400)
 
+    def needs_setup():
+        if not onboarding.state()["complete"]:
+            raise targets.TargetError(409, "setup_incomplete",
+                                      "Finish the first-run setup (API keys, then notifications) before adding companies.")
+
+    @app.get("/api/onboarding")
+    def get_onboarding(user: str = Depends(current_user)):
+        return onboarding.state()
+
+    @app.post("/api/onboarding/{step}")
+    def finish_step(step: Literal["keys", "notifications"], user: str = Depends(current_user)):
+        onboarding.mark(step)
+        return onboarding.state()
+
+    @app.get("/api/update")
+    def get_update(check: bool = False, user: str = Depends(current_user)):
+        return updater.status(check=check)
+
+    @app.post("/api/update/apply")
+    def apply_update(user: str = Depends(current_user)):
+        return updater.apply()
+
     @app.post("/api/targets", status_code=201)
     def create_target(body: CompanyBody, user: str = Depends(current_user)):
+        needs_setup()
         return targets.add_company(body.name, body.domains)
 
     @app.post("/api/targets/{company}/domains", status_code=201)
     def create_domain(company: str, body: DomainBody, user: str = Depends(current_user)):
+        needs_setup()
         return targets.add_domain(company, body.domain)
 
     @app.delete("/api/targets/{company}/domains/{domain}")

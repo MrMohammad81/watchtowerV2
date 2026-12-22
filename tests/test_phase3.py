@@ -42,6 +42,8 @@ os.chmod(os.path.join(BIN, "crontab"), 0o755)
 os.environ["PATH"] = BIN + os.pathsep + os.environ["PATH"]
 os.environ["FAKE_CRONTAB_FILE"] = CRON_STORE
 
+os.environ["WATCHTOWER_SKIP_TOOL_CHECK"] = "1"
+os.environ["WATCHTOWER_SKIP_RUNNER_PREFLIGHT"] = "1"   # the stand-in scanner has no database
 SLEEPER = os.path.join(TMP, "sleeper.py")
 QUICK = os.path.join(TMP, "quick.py")
 BROKEN = os.path.join(TMP, "broken.py")
@@ -178,7 +180,7 @@ class ScheduleTests(unittest.TestCase):
 
     def test_default_then_enable_with_time_and_threads(self):
         info = self.c.get("/api/schedule").json()
-        self.assertEqual((info["supported"], info["enabled"], info["time"], info["threads"]), (True, False, None, 5))
+        self.assertEqual((info["supported"], info["enabled"], info["time"], info["threads"]), (True, False, None, 1))
         self.assertIn("timezone", info)
 
         with open(CRON_STORE, "w") as f:
@@ -288,9 +290,9 @@ class SettingsTests(unittest.TestCase):
         r = self.c.get("/api/settings")
         self.assertEqual(r.status_code, 200)
         data = r.json()
-        self.assertEqual(data["values"]["THREADS"], 5)
+        self.assertEqual(data["values"]["THREADS"], 1)
         self.assertFalse(data["secrets"]["TELEGRAM_BOT_TOKEN"])      # still the placeholder
-        self.assertTrue(data["secrets"]["MONGO_URI"])
+        self.assertNotIn("MONGO_URI", data["secrets"])      # the database address is set by the installer only
         self.assertNotIn("admin:password", r.text)
         self.assertEqual(set(data["tools"]), {"subfinder", "chaos", "dnsx", "httpx", "massdns", "puredns", "shosubgo", "github-subdomains"})
         self.assertTrue(all(isinstance(v, bool) for v in data["tools"].values()))
@@ -309,17 +311,17 @@ class SettingsTests(unittest.TestCase):
         self.assertEqual(self.c.get("/api/overview").json()["notifications"], {"telegram": True, "discord": True})
 
     def test_invalid_values_change_nothing(self):
-        for values in ({"THREADS": 0}, {"THREADS": "5"}, {"NOPE": "x"}, {"MONGO_URI": ""}, {"TELEGRAM_CHAT_ID": 5},
+        for values in ({"THREADS": 0}, {"THREADS": "5"}, {"NOPE": "x"}, {"MONGO_URI": "mongodb://x"}, {"TELEGRAM_CHAT_ID": 5},
                        {"TELEGRAM_CHAT_ID": "1", "THREADS": 99}):
             r = self.c.put("/api/settings", json={"values": values})
             self.assertEqual((r.status_code, r.json()["detail"]), (400, "invalid_input"), values)
         self.assertFalse(os.path.exists(runtime_config.RUNTIME_FILE))
         self.assertEqual(self.c.put("/api/settings", json={"values": {}, "extra": 1}).status_code, 422)
 
-    def test_changing_the_database_address_reconnects(self):
-        with mock.patch.object(db, "reset") as reset:
-            self.assertEqual(self.c.put("/api/settings", json={"values": {"MONGO_URI": "mongodb://other:27017"}}).status_code, 200)
-        reset.assert_called_once()
+    def test_the_database_address_cannot_be_changed_from_the_web(self):
+        r = self.c.put("/api/settings", json={"values": {"MONGO_URI": "mongodb://other:27017"}})
+        self.assertEqual((r.status_code, r.json()["detail"]), (400, "invalid_input"))
+        self.assertFalse(os.path.exists(runtime_config.RUNTIME_FILE))
 
     def test_needs_a_session(self):
         from fastapi.testclient import TestClient

@@ -1,8 +1,1 @@
-targets:
-  - name: company1
-    domains:
-      - example.com
-      - example.org
-  - name: company2
-    domains:
-      - test.com
+targets: []

@@ -144,6 +144,7 @@ def get_status():
         "last_finished_at": state.get("last_finished_at"),
         "last_duration_sec": state.get("last_duration_sec"),
         "last_exit_code": state.get("last_exit_code"),
+        "last_error": state.get("last_error"),
     }
 
     if running and status["started_at"]:

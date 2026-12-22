@@ -1,1 +1,11 @@
 config/wordlist.txt
+data/runtime.json
+data/auth.json
+data/web.json
+data/onboarding.json
+data/targets.yml
+data/run/
+data/tls.*
+__pycache__/
+*.pyc
+.venv/

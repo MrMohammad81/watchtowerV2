@@ -107,7 +107,7 @@ async function api(path, opts) {
 }
 
 /* ------------------------------ state + routing ------------------------------ */
-const S = { authed: false, expired: false, tree: null, scan: null, token: 0, returnTo: '', refresh: null, drawer: false, busy: false };
+const S = { authed: false, expired: false, tree: null, scan: null, token: 0, returnTo: '', refresh: null, drawer: false, busy: false, onb: null };
 
 function route() {
   const raw = location.hash.replace(/^#/, '') || '/';
@@ -143,11 +143,21 @@ function authError(e) {
   if (d.detail === 'send_failed') return 'The code could not be sent. Check the channel settings.';
   return e.message || 'Something went wrong.';
 }
+async function loadOnboarding(force) {
+  if (!S.onb || force) {
+    try { S.onb = await api('/api/onboarding'); }
+    catch (e) { if (e.handled) throw e; S.onb = { complete: true, keys: true, notifications: true }; }
+  }
+  return S.onb;
+}
+const nextStep = () => (!S.onb.keys ? '/settings?step=keys' : !S.onb.notifications ? '/notifications?step=notifications' : '/targets');
+
 async function enter() {
   S.authed = true; S.expired = false;
-  const back = S.returnTo && !/^#\/(login|setup|reset)/.test(S.returnTo) ? S.returnTo : '#/';
+  let back = S.returnTo && !/^#\/(login|setup|reset)/.test(S.returnTo) ? S.returnTo : '#/';
   S.returnTo = '';
-  S.tree = null;
+  S.tree = null; S.onb = null;
+  try { await loadOnboarding(true); if (!S.onb.complete && back === '#/') back = '#' + nextStep(); } catch (e) { /* signed out again */ }
   location.hash = back;
   render();
 }
@@ -223,7 +233,7 @@ function scanSummary(s) {
     const by = s.trigger === 'cron' ? 'by schedule' : 'manually';
     return { run: true, text: 'Scanning', sub: `Started ${rel(s.started_at)} ${by} · ${duration(s.elapsed_sec)}`.trim() };
   }
-  if (s.last_result === 'failed') return { run: false, bad: true, text: 'Last scan failed', sub: rel(s.last_finished_at) };
+  if (s.last_result === 'failed') return { run: false, bad: true, text: 'Last scan failed', sub: rel(s.last_finished_at) + (s.last_error ? ' · ' + s.last_error : '') };
   if (s.last_result === 'stopped') return { run: false, text: 'Last scan stopped', sub: rel(s.last_finished_at) };
   if (s.last_finished_at) return { run: false, text: 'Idle', sub: `Last scan ${rel(s.last_finished_at)}${s.last_duration_sec != null ? ' · took ' + duration(s.last_duration_sec) : ''}` };
   return { run: false, text: 'Idle', sub: 'No scan has run yet' };
@@ -236,10 +246,35 @@ function buildShell() {
     h('div', { class: 'scrim', onclick: () => setDrawer(false) }),
     h('div', { class: 'main' },
       h('div', { class: 'topbar', id: 'topbar' }),
+      h('div', { id: 'onboard' }),
       h('main', { class: 'view', id: 'view', tabindex: '-1' })));
   root.replaceChildren(app);
 }
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape') { setDrawer(false); closeDetail(); } });
+function renderOnboard() {
+  const box = document.getElementById('onboard');
+  if (!box) return;
+  const o = S.onb;
+  if (!o || o.complete) return box.replaceChildren();
+  const cur = !o.keys ? 1 : !o.notifications ? 2 : 3;
+  const item = (n, label, done, to) => h('a', { class: 'stepi' + (done ? ' done' : '') + (cur === n ? ' now' : ''), href: '#' + to, 'aria-current': cur === n ? 'step' : null },
+    h('span', { class: 'stepn', text: done ? '✓' : String(n) }), label);
+  box.replaceChildren(h('nav', { class: 'steps', 'aria-label': 'First-run setup' }, h('strong', { text: 'First-run setup' }),
+    item(1, 'API keys', o.keys, '/settings?step=keys'), item(2, 'Notifications', o.notifications, '/notifications?step=notifications'), item(3, 'Add a company', false, '/targets')));
+}
+function stepCard(kind) {
+  const o = S.onb;
+  if (!o || o.complete || route().query.get('step') !== kind) return null;
+  const copy = kind === 'keys'
+    ? { t: 'Step 1 of 3 · API keys', p: 'Add the API keys you have. Each one unlocks more subdomain sources. Every key is optional and you can add or change them later.', b: 'Continue to notifications', next: '/notifications?step=notifications' }
+    : { t: 'Step 2 of 3 · Notifications', p: 'Add Telegram and/or Discord so Watchtower can tell you about new subdomains and changes. Both are optional.', b: 'Continue to adding companies', next: '/targets' };
+  const btn = h('button', { class: 'btn pri', type: 'button', text: copy.b, onclick: async () => {
+    btn.disabled = true;
+    try { S.onb = await api(`/api/onboarding/${kind}`, { method: 'POST' }); renderOnboard(); go(copy.next); }
+    catch (e) { btn.disabled = false; if (!e.handled) toast(e.message, 'err'); }
+  } });
+  return h('div', { class: 'card panel guide' }, h('h2', { text: copy.t }), h('p', { class: 'muted', text: copy.p }), btn);
+}
 function setDrawer(on) {
   S.drawer = on;
   const app = document.querySelector('.app');
@@ -249,11 +284,13 @@ function setDrawer(on) {
 }
 function renderTopbar() {
   const sum = scanSummary(S.scan);
+  const problems = (S.scan && S.scan.problems) || [];
   document.getElementById('topbar').replaceChildren(
     h('button', { class: 'btn menu-btn', id: 'menu-btn', type: 'button', 'aria-label': 'Open menu', 'aria-expanded': String(S.drawer), onclick: () => setDrawer(!S.drawer) }, icon('menu', 20)),
     h('span', { class: 'spacer' }),
     h('span', { class: 'stt', role: 'status' }, statusDot(sum), `${sum.text}${sum.sub ? ' · ' + sum.sub : ''}`),
-    h('button', { class: 'btn ' + (sum.run ? 'dan' : 'pri'), type: 'button', disabled: S.busy, text: sum.run ? 'Stop scan' : 'Run scan',
+    h('button', { class: 'btn ' + (sum.run ? 'dan' : 'pri'), type: 'button', disabled: S.busy || (!sum.run && problems.length > 0),
+      title: !sum.run && problems.length ? problems.join(' ') : null, text: sum.run ? 'Stop scan' : 'Run scan',
       onclick: () => scanAction(sum.run ? 'stop' : 'start') }));
 }
 function renderSide() {
@@ -478,8 +515,12 @@ async function overviewView(token) {
   })) : h('p', { class: 'muted', text: 'No changes yet.' });
   const notif = (label, on) => h('li', {}, h('span', { class: 'dot' + (on ? '' : ' bad') }), h('div', {}, h('strong', { text: label }), h('small', { text: on ? 'Configured' : 'Not configured' })));
   const latest = data.latest_subdomains;
+  const notReady = (data.scan.problems || []).length && !data.scan.running
+    ? h('div', { class: 'alert warn', role: 'status' }, h('strong', { text: 'Scanning is not ready yet' }),
+      h('ul', { class: 'changes' }, ...data.scan.problems.map((t) => h('li', { text: t })))) : null;
   view.replaceChildren(
     pageHead('Overview', h('span', { class: 'crumbs', text: 'All companies' })),
+    notReady,
     h('div', { class: 'kpis' },
       kpi('Live subdomains', data.subdomains, 'responding to httpx'),
       kpi('Domains monitored', data.domains, `across ${num(data.companies)} ${data.companies === 1 ? 'company' : 'companies'}`),
@@ -653,9 +694,15 @@ async function listView(token) {
 async function targetsView(token) {
   const view = document.getElementById('view');
   view.replaceChildren(pageHead('Targets'), stateBox('', 'Loading…'));
-  try { await loadTree(true); } catch (e) { if (e.handled || token !== S.token) return; return view.replaceChildren(pageHead('Targets'), stateBox('err', errText(e), () => render())); }
+  try { await loadTree(true); await loadOnboarding(true); } catch (e) { if (e.handled || token !== S.token) return; return view.replaceChildren(pageHead('Targets'), stateBox('err', errText(e), () => render())); }
   if (token !== S.token) return;
-  renderSide();
+  renderSide(); renderOnboard();
+  if (!S.onb.complete) {
+    return view.replaceChildren(pageHead('Targets', h('span', { class: 'crumbs', text: 'Companies and the domains Watchtower scans' })),
+      h('div', { class: 'card panel guide' }, h('h2', { text: 'Finish the first-run setup first' }),
+        h('p', { class: 'muted', text: 'Before adding companies, go through the API keys and notifications steps once. Every key and channel is optional, so you can skip what you do not have.' }),
+        h('a', { class: 'btn pri', href: '#' + nextStep(), text: 'Continue setup' })));
+  }
   const sel = S.tree.find((c) => c.name === route().query.get('c')) || S.tree[0];
 
   const nameIn = field('Company name', 'text', { placeholder: 'company3', autocomplete: 'off', required: true, maxlength: 64 });
@@ -752,7 +799,7 @@ async function notificationsView(token) {
   } }, hook.el, dcMsg, dcBtn);
 
   view.replaceChildren(pageHead('Notifications', h('span', { class: 'crumbs', text: 'Where Watchtower sends alerts' })),
-    h('div', { class: 'stack wide-form' },
+    h('div', { class: 'stack wide-form' }, stepCard('notifications'),
       h('div', { class: 'card panel' }, head('Telegram', tgOn), tgForm),
       h('div', { class: 'card panel' }, head('Discord', dcOn), dcForm),
       h('p', { class: 'muted', text: 'Saved tokens and webhooks are never shown again. Type a new value to replace one.' })));
@@ -762,8 +809,8 @@ async function notificationsView(token) {
 async function settingsView(token) {
   const view = document.getElementById('view');
   view.replaceChildren(pageHead('Settings'), stateBox('', 'Loading…'));
-  let cfg, sch;
-  try { [cfg, sch] = await Promise.all([api('/api/settings'), api('/api/schedule')]); await loadTree().catch(() => {}); }
+  let cfg, sch, upd;
+  try { [cfg, sch, upd] = await Promise.all([api('/api/settings'), api('/api/schedule'), api('/api/update').catch((e) => { if (e.handled) throw e; return { supported: false, reason: 'The update check is not available.' }; })]); await loadTree().catch(() => {}); }
   catch (e) { if (e.handled || token !== S.token) return; return view.replaceChildren(pageHead('Settings'), stateBox('err', errText(e), () => render())); }
   if (token !== S.token) return;
   renderSide();
@@ -810,13 +857,51 @@ async function settingsView(token) {
     await putSettings(values); keys.forEach((x) => { x.f.input.value = ''; setTimeout(() => render(), 900); });
   }, 'Saved. Applies from the next scan.'));
 
-  /* database */
-  const mongo = secretField('MongoDB URI', cfg.secrets.MONGO_URI);
-  const dMsg = message(); const dBtn = h('button', { class: 'btn', type: 'submit', text: 'Save' });
-  const dbCard = card('Database', form([mongo.el], dMsg, dBtn, async () => {
-    if (!typed(mongo.input)) throw new Error('Nothing to save.');
-    await putSettings({ MONGO_URI: typed(mongo.input) }); mongo.input.value = ''; S.tree = null;
-  }, 'Saved. The interface reconnects now; scans use it from their next start.'));
+  /* updates */
+  const upBox = h('div', { class: 'stack' });
+  const upMsg = message();
+  const waitForRestart = () => {
+    upBox.replaceChildren(h('div', { class: 'alert ok', role: 'status', text: 'Updated. Watchtower is restarting; this page reloads when it is back.' }));
+    const started = Date.now();
+    const tick = async () => {
+      try { await rawApi('/api/auth/state'); if (Date.now() - started > 4000) return location.reload(); } catch (e) { /* still restarting */ }
+      if (Date.now() - started < 120000) setTimeout(tick, 2000); else upBox.replaceChildren(h('div', { class: 'alert err', text: 'Watchtower did not come back. Check: sudo systemctl status watchtower' }));
+    };
+    setTimeout(tick, 3000);
+  };
+  const applyBtn = () => {
+    const btn = h('button', { class: 'btn pri', type: 'button', text: 'Update now', onclick: async () => {
+      const ok = await confirmDialog({ title: 'Update Watchtower?', confirm: 'Update now',
+        body: 'Watchtower downloads the new version from GitHub and restarts itself. Your data and settings are kept. A scan must not be running.' });
+      if (!ok) return;
+      btn.disabled = true;
+      try {
+        const r = await api('/api/update/apply', { method: 'POST' });
+        if (!r.updated) return show(upMsg, 'ok', r.message);
+        if (r.restart === 'automatic') waitForRestart();
+        else upBox.replaceChildren(h('div', { class: 'alert warn', text: 'Updated. Restart Watchtower to finish: sudo systemctl restart watchtower' }));
+        (r.notes || []).forEach((n) => toast(n, 'err'));
+      } catch (e) { btn.disabled = false; if (!e.handled) show(upMsg, 'err', e.message); }
+    } });
+    return btn;
+  };
+  const paintUpdate = (u) => {
+    if (!u.supported) return upBox.replaceChildren(h('div', { class: 'alert warn', text: u.reason }));
+    const kids = [h('div', { class: 'kv' }, h('span', { text: 'Version' }), h('span', { class: 'mono', text: u.current ? `${u.current.short} · ${u.current.subject}` : '—' })),
+      h('div', { class: 'kv' }, h('span', { text: 'Source' }), h('span', { class: 'mono', text: `${u.remote} (${u.branch})` }))];
+    if (u.error) kids.push(h('div', { class: 'alert err', text: u.error }));
+    else if (u.behind === 0) kids.push(h('div', { class: 'alert ok', text: 'You are up to date.' }));
+    else if (u.behind > 0) {
+      kids.push(h('div', { class: 'alert warn', text: `${u.behind} update${u.behind > 1 ? 's' : ''} available.` }),
+        h('ul', { class: 'changes' }, ...(u.changes || []).map((c) => h('li', { class: 'mono', text: c }))), applyBtn());
+      if (u.dirty) kids.push(h('p', { class: 'muted', text: 'Your local changes to tracked files are kept during the update.' }));
+    }
+    upBox.replaceChildren(...kids);
+  };
+  paintUpdate(upd);
+  const checkBtn = h('button', { class: 'btn', type: 'button', text: 'Check for updates' });
+  checkBtn.addEventListener('click', () => submitTo(upMsg, checkBtn, async () => paintUpdate(await api('/api/update?check=true'))));
+  const updateCard = card('Updates', upBox, upMsg, upd.supported ? checkBtn : null);
 
   /* tools */
   const toolsCard = card('External tools', ...Object.entries(cfg.tools).map(([n, ok]) => h('div', { class: 'kv' }, h('span', { class: 'mono', text: n }), h('span', {}, h('span', { class: 'chip ' + (ok ? 'c2' : 'c4'), text: ok ? 'Installed' : 'Not found' })))));
@@ -837,7 +922,7 @@ async function settingsView(token) {
   const securityCard = card('Security', secForm);
 
   view.replaceChildren(pageHead('Settings', h('span', { class: 'crumbs', text: 'Account and scanner configuration' })),
-    h('div', { class: 'cols' }, h('div', { class: 'grow stack' }, scheduleCard, pathsCard, keysCard, dbCard, securityCard), h('div', { class: 'rail' }, toolsCard)));
+    h('div', { class: 'cols' }, h('div', { class: 'grow stack' }, stepCard('keys'), keysCard, scheduleCard, pathsCard, securityCard), h('div', { class: 'rail' }, toolsCard, updateCard)));
 }
 
 /* ------------------------------ render ------------------------------ */
@@ -866,7 +951,9 @@ async function render() {
 
   if (!document.querySelector('.app')) { buildShell(); startPolling(); pollScan(); }
   S.setup = false;
-  renderTopbar(); renderSide(); setDrawer(false);
+  try { await loadOnboarding(); } catch (e) { return; }
+  if (token !== S.token) return;
+  renderTopbar(); renderSide(); renderOnboard(); setDrawer(false);
   const view = document.getElementById('view');
   if (!first) return overviewView(token);
   if (first === 'all' || first === 'c') return listView(token);

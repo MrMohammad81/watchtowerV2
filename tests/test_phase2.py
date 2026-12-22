@@ -29,7 +29,8 @@ from fastapi.testclient import TestClient  # noqa: E402
 
 pymongo.MongoClient = mongomock.MongoClient
 
-from web import auth, db  # noqa: E402
+from core import run_control  # noqa: E402
+from web import auth, db, onboarding  # noqa: E402
 from web.app import create_app  # noqa: E402
 
 PASSWORD = "correct horse battery"
@@ -79,6 +80,9 @@ def fresh():
     seed()
     if os.path.exists(auth.AUTH_FILE):
         os.remove(auth.AUTH_FILE)
+    for leftover in (onboarding.FILE, os.path.join(run_control.RUN_DIR, "setup_code")):
+        if os.path.exists(leftover):
+            os.remove(leftover)
     codes = []
     app = create_app(announce=codes.append)
     return app, codes
