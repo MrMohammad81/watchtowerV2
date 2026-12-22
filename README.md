@@ -130,7 +130,7 @@ Sources that need a key are skipped (with a log line) when the key is empty. Add
 ### Install
 
 ```bash
-git clone https://github.com/MrMohammad81/watchtower.git
+git clone https://github.com/MrMohammad81/watchtowerV2.git
 cd watchtower
 sudo bash install.sh
 ```
