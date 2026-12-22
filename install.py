@@ -283,11 +283,19 @@ def python_environment():
         ok("Virtual environment exists")
     if not DRY and venv_python(f"import {PY_MODULES}").returncode == 0:
         ok("Python packages are installed")
-    else:
-        info("Installing Python packages")
-        run([VENV_PY, "-m", "pip", "install", "-q", "--upgrade", "pip"])
-        run([VENV_PY, "-m", "pip", "install", "-q", "-r", os.path.join(ROOT, "requirements-web.txt")])
-        ok("Python packages installed")
+        return
+    info("Installing Python packages")
+    run([VENV_PY, "-m", "pip", "install", "-q", "--upgrade", "pip"])
+    requirement_files = [f for f in ("requirements.txt", "requirements-web.txt") if os.path.isfile(os.path.join(ROOT, f))]
+    pip_args = [arg for f in requirement_files for arg in ("-r", os.path.join(ROOT, f))]
+    run([VENV_PY, "-m", "pip", "install", "-q", *pip_args])
+    if not DRY:
+        check = venv_python(f"import {PY_MODULES}")
+        if check.returncode != 0:
+            fail("Some Python packages are still missing after the installation: "
+                 + (check.stderr.strip().splitlines() or ["unknown error"])[-1]
+                 + f"\nTry:  {VENV_PY} -m pip install -r requirements.txt -r requirements-web.txt")
+    ok("Python packages installed")
 
 
 # ----------------------------- step 3: scanning tools ----------------------------- #

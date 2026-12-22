@@ -93,6 +93,27 @@ class SystemTests(unittest.TestCase):
             self.assertNotIn("Unknown key", out)
             self.assertNotIn("Failed to parse", out)
 
+    def test_python_packages_come_from_both_requirement_files(self):
+        """An old requirements-web.txt (only fastapi/uvicorn) must not leave pymongo out."""
+        commands, checks = [], iter([1, 0])      # first check: packages missing; second: installed
+        class Result:
+            def __init__(self, code):
+                self.returncode, self.stderr = code, "ModuleNotFoundError: No module named 'pymongo'"
+        with mock.patch.object(install, "run", side_effect=lambda cmd, **kw: commands.append(list(cmd))), \
+             mock.patch.object(install, "venv_python", side_effect=lambda *a, **kw: Result(next(checks))), \
+             mock.patch("os.path.isfile", return_value=True):
+            install.python_environment()
+        pip = [c for c in commands if "install" in c and "-r" in c][0]
+        self.assertIn(os.path.join(ROOT, "requirements.txt"), pip)
+        self.assertIn(os.path.join(ROOT, "requirements-web.txt"), pip)
+
+    def test_python_packages_still_missing_is_an_error(self):
+        class Result:
+            returncode, stderr = 1, "ModuleNotFoundError: No module named 'pymongo'"
+        with mock.patch.object(install, "run"), mock.patch.object(install, "venv_python", return_value=Result()), \
+             mock.patch("os.path.isfile", return_value=True), self.assertRaises(SystemExit):
+            install.python_environment()
+
     def test_dry_run_changes_nothing(self):
         tmp = tempfile.mkdtemp()
         env = dict(os.environ)
