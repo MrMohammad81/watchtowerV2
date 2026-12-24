@@ -12,7 +12,7 @@
 
 ---
 
-[![فارسی](https://img.shields.io/badge/Language-%D9%81%D8%A7%D8%B1%D8%B3%DB%8C-green?style=for-the-badge)](README.fa.md) [![English](https://img.shields.io/badge/Language-English-blue?style=for-the-badge)](README.md)
+[![Persion](https://img.shields.io/badge/Language-%D9%81%D8%A7%D8%B1%D8%B3%DB%8C-green?style=for-the-badge)](README.fa.md) [![English](https://img.shields.io/badge/Language-English-blue?style=for-the-badge)](README.md)
 
 ## فهرست مطالب
 
