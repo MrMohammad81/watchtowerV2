@@ -1,0 +1,17 @@
+#!/usr/bin/env python3
+import json, sys
+items = open(sys.argv[sys.argv.index("-l") + 1]).read().split()
+if "-rcode" in sys.argv:
+    hosts = ["2a00:1ba0:0002:0000:0000:0000:0000:0005"]
+    live = [".".join(reversed(h.replace(":", ""))) + ".ip6.arpa" for h in hosts]
+    for name in items:
+        if any(full == name or full.endswith("." + name) for full in live):
+            print(json.dumps({"host": name, "status_code": "NOERROR"}))
+elif "-ptr" in sys.argv:
+    if "141.203.0.5" in items:
+        print(json.dumps({"host": "141.203.0.5", "ptr": ["mail.example.com."]}))
+else:
+    zone = {"mail.example.com": "141.203.0.5", "old.example.com": "141.203.0.9"}
+    for name in items:
+        if name in zone:
+            print(json.dumps({"host": name, "a": [zone[name]]}))

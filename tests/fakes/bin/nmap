@@ -1,0 +1,6 @@
+#!/usr/bin/env python3
+import os, sys
+ip, ports = sys.argv[-1], sys.argv[sys.argv.index("-p") + 1].split(",")
+version = os.environ.get("FAKE_VERSION", "1.18.0")
+xml = "".join(f'<port portid="{p}"><service name="http" product="nginx" version="{version}"><cpe>cpe:/a:f5:nginx:{version}</cpe></service></port>' for p in ports)
+print(f"<nmaprun><host><ports>{xml}</ports></host></nmaprun>")

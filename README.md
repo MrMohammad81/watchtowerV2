@@ -2,7 +2,7 @@
 
 # 🛡️ Watchtower
 
-**Subdomain discovery and change monitoring, with a web interface.**
+**Subdomain and network discovery with change monitoring, in one web interface.**
 
 Find every subdomain of the companies you watch, see which ones are alive, and get told the moment something new appears or something changes.
 
@@ -13,6 +13,7 @@ Find every subdomain of the companies you watch, see which ones are alive, and g
 ## Contents
 
 - [What it does](#-what-it-does)
+- [Network recon](#-network-recon)
 - [Features](#-features)
 - [The web interface](#-the-web-interface)
 - [Where the data comes from](#-where-the-data-comes-from)
@@ -48,6 +49,34 @@ Everything is managed from a web page. A scan can run once a day by itself, or w
    (web UI)         (10 + puredns)       massdns/dnsx   status/title/tech/size     (new / updated)
 ```
 
+## 🛰️ Network recon
+
+Each company can also have **networks**: single IPs, CIDR ranges (IPv4 and IPv6) and ASNs. Network recon is separate from the domain scan (its own lock, schedule and data) and is shown in violet in the interface.
+
+```
+scope ─► passive (InternetDB, reverse DNS) ─► naabu top 100 ─► nmap / tlsx / httpx
+      ─► names and virtual hosts ─► possible CVEs ─► changes ─► Telegram / Discord
+```
+
+**Adding scope** (Targets → company → Network): one entry per line, `value` or `label | value`, for example `office | 198.51.100.0/24`. An ASN is only recorded; press **Show prefixes** and add the ones the program lists. **Exclude** takes IPs, CIDRs and domain names. Domain exclusions apply to network recon only, not to the domain scan.
+
+| Step | What happens |
+|---|---|
+| Passive | Shodan InternetDB and reverse DNS. Nothing is sent to IPv4 hosts; DNS queries are still made. |
+| Ports | `naabu` top 100 plus ports already known, in /24 blocks, resumable. A port missed twice in a row is closed. |
+| Services | `nmap -sV`, `tlsx` and `httpx` on open ports only; repeated every 7 days. |
+| Names | PTR, certificates, redirects and known domains. In-scope names join the next domain scan. Out-of-scope names get no HTTP request. |
+| CVEs | Shodan CVEDB by product version, with KEV and EPSS. **A version match is a lead, not a confirmed vulnerability.** |
+| Priority | high: KEV, database or login/admin page. medium: CVSS ≥ 7, remote access or file share. low: the rest. |
+
+**IPv6** ranges are too large to sweep. Addresses come from AAAA records and a reverse-DNS tree walk; active scans also try the first 256 addresses of each /64 found. The server needs working IPv6.
+
+**Running it:** the **Network scan** button (next to Run scan) scans every company; a company page has **Start scan**; a host page has **Full port scan**. Set how often it runs in **Settings → Network scan schedule** (daily, every 2 or 3 days, weekly, monthly), with the packets-per-second limit.
+
+**Search:** an IP, a domain, a port, `priority:high`, `tag:database`, `tag:kev` or a CVE number.
+
+> Scan only what the program authorises, and check its rules for rate limits before an active scan.
+
 ## ✨ Features
 
 - **One-command installer** that checks every requirement first and only installs what is missing (system packages, Python, scanning tools, MongoDB).
@@ -71,9 +100,10 @@ Everything is managed from a web page. A scan can run once a day by itself, or w
 |---|---|
 | **Overview** | Totals, latest subdomains, recent changes, whether notifications are set up, and why a scan cannot start if it cannot. |
 | **Company / domain** (sidebar tree) | Three tabs: **Subdomains**, **New (24h)**, **Updates**. Search, sort by any column, page through results, open a details panel, export CSV. Click a URL to open the site. |
-| **Targets** | Add a company with its domains, add or remove domains, delete a company. Domains can be pasted as URLs (`https://Example.com/path` becomes `example.com`). |
+| **Network** (inside a company) | Hosts, ports, services, certificates, names and possible CVEs; host history; CSV export. |
+| **Targets** | Add a company with its domains and networks, add or remove them, delete a company. Domains can be pasted as URLs (`https://Example.com/path` becomes `example.com`). |
 | **Notifications** | Telegram bot token + chat ID, Discord webhook. |
-| **Settings** | Daily schedule and threads, API keys, wordlist/resolver paths, installed-tool check, **updates**, change password. |
+| **Settings** | Daily schedule and threads, API keys, wordlist/resolver paths, installed-tool check and install, network scan schedule, **updates**, change password. |
 
 The top bar shows the scan state (idle / scanning / last result) and holds **Run scan** and **Stop scan**.
 
@@ -101,7 +131,7 @@ Sources that need a key are skipped (with a log line) when the key is empty. Add
 
 ## 🧰 Tools and libraries used
 
-**External tools (8)**, installed by the installer:
+**External tools**, installed by the installer:
 
 | Tool | Used for |
 |---|---|
@@ -113,6 +143,12 @@ Sources that need a key are skipped (with a log line) when the key is empty. Add
 | [massdns](https://github.com/blechschmidt/massdns) | fast bulk DNS resolution |
 | [shosubgo](https://github.com/incogbyte/shosubgo) | Shodan subdomains |
 | [github-subdomains](https://github.com/gwen001/github-subdomains) | subdomains found in GitHub code |
+| [naabu](https://github.com/projectdiscovery/naabu) | network port discovery (needs `libpcap-dev`) |
+| [nmap](https://nmap.org) | service and version detection |
+| [tlsx](https://github.com/projectdiscovery/tlsx) | TLS certificates |
+| `curl` | virtual host checks |
+
+Network recon also asks three free services: Shodan InternetDB, Shodan CVEDB and RIPEstat. InternetDB is free for non-commercial use; check its terms for your case.
 
 **Python packages (7):** `requests`, `pymongo`, `PyYAML`, `colorama`, `tldextract` (scanner) and `fastapi`, `uvicorn` (web interface).
 
@@ -131,7 +167,7 @@ Sources that need a key are skipped (with a log line) when the key is empty. Add
 
 ```bash
 git clone https://github.com/MrMohammad81/watchtowerV2.git
-cd watchtower
+cd watchtowerV2
 sudo bash install.sh
 ```
 
@@ -143,9 +179,9 @@ The installer shows what it finds and only installs what is missing:
 
 | Step | What it checks, and installs if missing |
 |---|---|
-| 1. System packages | `git`, `curl`, `make`, `gcc`, `python3-venv`, `cron`, CA certificates |
+| 1. System packages | `git`, `curl`, `make`, `gcc`, `python3-venv`, `cron`, `nmap`, `libpcap-dev`, CA certificates |
 | 2. Python | a virtual environment in `.venv` and the Python packages |
-| 3. Scanning tools | the 7 Go tools (builds them with a temporary Go toolchain that is removed afterwards) and `massdns` (built from source) |
+| 3. Scanning tools | the 9 Go tools (builds them with a temporary Go toolchain that is removed afterwards) and `massdns` (built from source) |
 | 4. Wordlist | `config/wordlist.txt` (SecLists top 20,000) and `config/resolver.txt` |
 | 5. **Database** | installs MongoDB (official repository) or connects to one you already have, creates a database user with a strong password, turns on authentication and tests the connection |
 | 6. Settings | default settings (1 thread) and an empty targets list |
@@ -190,6 +226,7 @@ sudo bash install.sh --yes --db-mode existing --db-uri 'mongodb://user:pass@10.0
 | `--host`, `--port` | address and port to listen on |
 | `--db-mode local\|existing`, `--db-uri`, `--db-user`, `--db-password` | database choices |
 | `--repo-url`, `--branch` | GitHub address and branch used for updates |
+| `--tools-only` | only install missing system packages and scanning tools |
 | `--skip-tools`, `--skip-system` | do not install the scanning tools / the system packages |
 | `--uninstall` | remove the service and the `watchtower` command (data and tools stay) |
 
@@ -232,7 +269,7 @@ Terms are combined with AND. Values are matched literally, never as patterns. Th
 
 - **Run scan** starts the same program cron uses. It is greyed out, with the reason shown, when the database cannot be reached, there is no domain to scan, or `httpx`/`dnsx` are missing.
 - **Stop scan** ends the scan and every tool it started. Domains that already finished are saved; domains in progress are discarded and scanned again next time. The daily schedule stays on.
-- **Daily schedule** (Settings): pick the time (server time) and the thread count (1–20, default 1). Watchtower writes one marked block into the crontab of the service user and leaves the rest of the crontab alone. Raising threads speeds scans up but needs more CPU and bandwidth; the scanner uses an internal pool per company and per domain, so 10 threads can mean up to 100 domains in parallel.
+- **Daily schedule** (Settings): pick the time (server time) and the thread count (1–20, default 1). Watchtower writes one marked block into the crontab of the service user and leaves the rest of the crontab alone. Raising threads speeds scans up but needs more CPU and bandwidth; the thread count is the number of domains scanned at the same time.
 - If a scan is still running when the schedule fires, that run is skipped.
 - Removing a domain or company is refused while a scan is running.
 
@@ -273,6 +310,16 @@ watchtower --update                                # update from GitHub (the web
 | `--drop COMPANY` | delete a company or (with `--domain-name`) a domain |
 | `--update` | update Watchtower from GitHub |
 
+Network recon from the shell (inside the project folder):
+
+```bash
+.venv/bin/python run_network.py                            # every company with a network scope
+.venv/bin/python run_network.py --company company1         # one company
+.venv/bin/python run_network.py --company company1 --passive
+.venv/bin/python run_network.py --company company1 --rate 300 --fresh
+.venv/bin/python run_network.py --company company1 --full-port 198.51.100.10
+```
+
 Control a running scan from the shell with `python3 run_scan.py --status` and `--stop` (run inside the project folder with `.venv/bin/python`).
 
 ## 📢 Notifications
@@ -302,6 +349,8 @@ Saved tokens and webhooks are never shown again in the interface; type a new val
 ## 🔄 Updating
 
 **Settings → Updates → Check for updates.** If a newer version exists on GitHub you see the list of changes and an **Update now** button. Watchtower pulls the new version (your local edits to tracked files are kept), installs new Python packages if needed and restarts itself; the page reloads when it is back. Updates are refused while a scan is running.
+
+**New tools after an update.** When the service runs as root, it installs missing network tools by itself after restarting (log: `data/run/tools-install.log`), and **Settings → External tools** has an **Install missing tools** button. Otherwise run `sudo bash install.sh --tools-only` in the project folder. Updates are also refused while a network scan is running.
 
 This needs the folder to be a git clone with a GitHub address (`git remote -v`). `watchtower --update` does the same from the shell.
 
@@ -353,12 +402,14 @@ Use a long, unique password: the login lockout is per address.
 | `data/web.json` | address, port and optional TLS files chosen at install time |
 | `data/onboarding.json` | progress of the first-run guide |
 | `data/run/` | scan lock and state, `cron.log`, `manual.log`, the setup code until the account exists |
+| `data/run/network.log`, `network-cron.log` | output of network scans |
+| `data/run/network_schedule.json` | network schedule and rate |
 | `config/settings.py` | defaults; `runtime.json` overrides them |
 | `config/wordlist.txt`, `config/resolver.txt` | brute-force wordlist and DNS resolvers |
 
 The `data/` files with secrets are listed in `.gitignore`; never commit them.
 
-**Database layout:** one MongoDB database per company, `<company>_db` (dots and dashes become `_`). Per domain two collections: `<domain>_httpx_results` and `<domain>_update_logs`.
+**Database layout:** one MongoDB database per company, `<company>_db` (dots and dashes become `_`). Per domain two collections: `<domain>_httpx_results` and `<domain>_update_logs`. Network recon adds `net_hosts`, `net_services`, `net_names`, `net_seeds`, `net_changes` and `net_meta`.
 
 ```json
 {
@@ -394,6 +445,8 @@ cd /path/to/watchtower && sudo -u SERVICE_USER .venv/bin/python run_web.py --res
 | "Run scan" is grey | Hover for the reason: database unreachable, no domain added, or `httpx` / `dnsx` missing (Settings shows which tools are installed). |
 | Scan never finds anything | Check `data/run/manual.log` (or `cron.log`). Missing API keys only disable their own sources. |
 | Cron scans do not run | `crontab -l` for the service user should contain the `watchtower-begin` block; `systemctl status cron`. The block copies the `PATH` of the web service, so tools must be installed in `/usr/local/bin` or another folder on that `PATH`. |
+| Network scan fails at once | See `data/run/network.log`. A missing tool is listed in Settings → External tools. |
+| No IPv6 results | The server needs IPv6 (`ip -6 route`); hosts without any DNS record may not be found. |
 | MongoDB will not start | `journalctl -u mongod -n 30`. A CPU without AVX cannot run MongoDB 5+; use an external MongoDB (installer option 2). |
 | "Cannot reach the database" | Check `systemctl status mongod` and the `MONGO_URI` line in `data/runtime.json`. |
 | Update button says "not a git clone" | Run `git init`/`git remote add origin <url>` in the folder, or re-run `sudo bash install.sh`. |
@@ -407,6 +460,8 @@ watchtower/
 ├── main.py                     command-line entry point (`watchtower`)
 ├── run_web.py                  starts the web interface (the service runs this)
 ├── run_scan.py                 runs/stops scans under a lock (cron and the Run scan button use it)
+├── run_network.py              network recon (its own lock and schedule)
+├── network/                    scope, passive, ports, services, names, IPv6, CVE, storage, notify, schedule
 ├── cli/                        command-line options
 ├── core/                       scanner, subdomain sources, notifications, scan lock/state, readiness checks
 ├── database/                   MongoDB access used by scans
@@ -428,6 +483,10 @@ watchtower/
 .venv/bin/python tests/test_phase3.py      # targets, schedule, scan control, settings
 .venv/bin/python tests/test_features.py    # readiness checks, first-run guide, updates
 .venv/bin/python tests/test_installer.py   # installer logic
+.venv/bin/python tests/test_network_scope.py
+.venv/bin/python tests/test_network_discovery.py
+chmod +x tests/fakes/bin/*                  # stand-ins for naabu, nmap, ...
+.venv/bin/python tests/test_network_e2e.py  # full network scan against the stand-ins
 ```
 
 Preview the interface with sample data, without MongoDB or scans: `.venv/bin/python tests/dev_server.py` and open `http://127.0.0.1:8001` (user `demo`, password `demo-password-1`).
@@ -438,4 +497,4 @@ The `Dockerfile` in this repository builds the command-line tool only (no web in
 
 Made with ❤️ by **MohammadHossein Mohit**
 
-Use Watchtower only on domains you own or are authorised to test.
+Use Watchtower only on domains and networks you own or are authorised to test.

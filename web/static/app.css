@@ -247,3 +247,58 @@ form.toolbar input.fld{flex:1;min-width:200px}
 .guide .btn{align-self:flex-start}
 .changes{margin:6px 0 0;padding-left:18px;display:grid;gap:4px;font-size:12.5px;overflow-wrap:anywhere}
 @media (max-width:900px){.steps{margin:12px 16px 0}}
+textarea.fld{padding:10px 12px;resize:vertical}
+
+/* ---------- network ---------- */
+.net-stack,.net-list{display:flex;flex-direction:column;gap:12px}
+#view>select.fld{align-self:flex-start;min-width:180px}
+button.stat{text-align:left;cursor:pointer}
+.tabs .net-tab{background:none;border:0;border-bottom:2px solid transparent;min-height:44px;padding:0 14px;color:var(--muted);font-weight:600;cursor:pointer}
+.tabs .net-tab[aria-selected="true"]{color:var(--accent-text);border-bottom-color:var(--accent)}
+.net-scanbar{display:flex;align-items:center;gap:12px}
+.net-status{margin-right:auto;min-width:0;overflow-wrap:anywhere}
+.net-progress{width:100%;height:6px;accent-color:var(--accent)}
+.net-check{display:flex;align-items:center;gap:8px;min-height:32px}
+details summary{cursor:pointer;color:var(--muted);min-height:32px}
+.net-filters{display:flex;gap:8px;overflow-x:auto;padding:2px 0 6px}
+.net-filter{flex:none;min-height:36px;padding:0 12px;border-radius:99px;border:1px solid var(--line2);background:none;color:var(--text2);cursor:pointer}
+.net-filter[aria-pressed="true"]{background:var(--accent-bg);border-color:var(--accent-line);color:var(--accent-text)}
+.net-host{overflow:hidden;border-left:3px solid var(--line2)}
+.net-host.high{border-left-color:var(--bad)}
+.net-host.medium{border-left-color:var(--warn)}
+.net-head{display:flex;align-items:center;gap:10px;min-height:48px;padding:0 14px;text-decoration:none;background:var(--surface2)}
+.net-ip{font-size:15px;font-weight:700;overflow-wrap:anywhere;min-width:0}
+.net-more{margin-left:auto;color:var(--accent-text);font-size:13px}
+.net-names{display:flex;flex-wrap:wrap;align-items:center;padding:10px 14px 4px}
+.net-port{display:grid;grid-template-columns:52px minmax(0,1fr) auto;gap:10px;align-items:start;padding:12px 14px;border-top:1px solid var(--line)}
+.net-num{font-size:15px;color:var(--accent-text)}
+.net-what{display:flex;flex-direction:column;gap:5px;min-width:0;overflow-wrap:anywhere;margin-right:auto}
+.net-line{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+.net-line .tag{margin:0}
+.net-line a.chip{text-decoration:none}
+.net-svc{font-weight:600}
+.net-sub{font-size:13px}
+.net-pager{display:flex;justify-content:center;align-items:center;gap:12px}
+.net-scope-row{display:flex;align-items:center;gap:10px;flex-wrap:wrap;border-top:1px solid var(--line);padding-top:10px}
+.net-facts{display:grid;grid-template-columns:minmax(90px,max-content) minmax(0,1fr);gap:6px 14px;margin:0}
+.net-facts dt{color:var(--muted)}
+.net-facts dd{margin:0;overflow-wrap:anywhere}
+.net-event{display:flex;gap:12px;flex-wrap:wrap;border-top:1px solid var(--line);padding-top:8px}
+.net-scanbar .btn[hidden]{display:none}
+/* Network is violet everywhere, so it never reads as part of the domain lists (teal). */
+.netz{--accent:#c9a9ff;--accent-text:#d7c0ff;--accent-bg:#2b1d45;--accent-line:#4a3475}
+.netz .btn.pri{color:#1c0f33}
+.netz .btn.pri:hover{background:#d7c0ff}
+.net-section{border:1px solid var(--accent-line);border-top:3px solid var(--accent);border-radius:12px;padding:14px;background:#120f1c;display:flex;flex-direction:column;gap:12px}
+.net-title{display:flex;align-items:center;gap:10px}
+.net-title h2,.net-section h2.net-status{margin-right:auto;font-size:17px;color:var(--accent-text)}
+.net-scanbar .net-status{margin-right:auto}
+.seg{display:flex;gap:4px;padding:4px;border:1px solid var(--line);border-radius:10px;background:var(--surface2);align-self:flex-start}
+.seg a{min-height:40px;display:flex;align-items:center;padding:0 20px;border-radius:7px;text-decoration:none;font-weight:600;color:var(--muted)}
+.seg a[aria-current="page"]{background:var(--accent-bg);color:var(--accent-text)}
+.seg a.netz{color:#d7c0ff}
+.seg a.netz[aria-current="page"]{background:#2b1d45}
+.nav.netz{color:#d7c0ff}
+.nav.netz.on{background:var(--accent-bg);color:var(--accent-text)}
+.topbar .btn.netz.dan{border-color:var(--bad)}
+@media (max-width:520px){.topbar .btn:not(.menu-btn){padding:0 10px;font-size:12px}}

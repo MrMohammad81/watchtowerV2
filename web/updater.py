@@ -14,6 +14,7 @@ import threading
 import time
 
 from core import run_control
+from network import control as network_control
 
 REPO_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -97,7 +98,7 @@ def _restart_soon():
 
 
 def apply(restart=True, install_requirements=True):
-    if run_control.lock_is_held():
+    if run_control.lock_is_held() or network_control.running():
         raise UpdateError(409, "scan_running", "A scan is running. Wait for it to finish or stop it, then update.")
 
     info = status(check=True)

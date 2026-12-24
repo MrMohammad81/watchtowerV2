@@ -1,0 +1,17 @@
+#!/usr/bin/env python3
+import json, os, sys, time
+args = sys.argv
+ips = open(args[args.index("-list") + 1]).read().split()
+with open(os.environ["FAKE_LOG"], "a") as f:
+    f.write(json.dumps({"pid": os.getpid(), "ips": ips, "args": args[1:]}) + "\n")
+mode = os.environ.get("FAKE_NAABU", "")
+if mode == "fail":
+    sys.exit("boom")
+if mode == "slow":
+    time.sleep(60)
+full = "-p" in args and args[args.index("-p") + 1] == "-"
+wanted = args[args.index("-p") + 1].split(",") if "-p" in args and not full else None
+for ip, port in [("141.203.0.5", 443), ("141.203.0.5", 8081), ("141.203.0.9", 22), ("8.8.8.8", 80), ("2a00:1ba0:2::5", 443), ("2a00:1ba0:2::7", 22),
+                 ("141.203.0.5", 40000)]:
+    if (ip in ips or ip == "8.8.8.8") and (wanted is None or str(port) in wanted) and (full or wanted or port not in (8081, 40000)):
+        print(json.dumps({"ip": ip, "port": port}))

@@ -37,7 +37,7 @@ VENV_PY = os.path.join(VENV, "bin", "python")
 DATA = os.path.join(ROOT, "data")
 WEB_JSON = os.path.join(DATA, "web.json")
 BIN_DIR = "/usr/local/bin"
-DEFAULT_REPO = "https://github.com/MrMohammad81/watchtower.git"
+DEFAULT_REPO = "https://github.com/MrMohammad81/watchtowerV2.git"
 WORDLIST_URL = "https://raw.githubusercontent.com/danielmiessler/SecLists/master/Discovery/DNS/subdomains-top1million-20000.txt"
 DEFAULT_RESOLVERS = ["1.1.1.1", "1.0.0.1", "8.8.8.8", "8.8.4.4", "9.9.9.9"]
 
@@ -50,6 +50,8 @@ GO_TOOLS = {
     "puredns": "github.com/d3mondev/puredns/v2@latest",
     "shosubgo": "github.com/incogbyte/shosubgo@latest",
     "github-subdomains": "github.com/gwen001/github-subdomains@latest",
+    "naabu": "github.com/projectdiscovery/naabu/v2/cmd/naabu@latest",
+    "tlsx": "github.com/projectdiscovery/tlsx/cmd/tlsx@latest",
 }
 SAMPLE_TARGETS = """targets:
   - name: company1
@@ -249,6 +251,8 @@ def system_packages():
         ("gcc (C compiler)", "build-essential", lambda: find_tool("gcc")),
         ("python3-venv", "python3-venv", venv_module_works),
         ("cron", "cron", lambda: find_tool("crontab")),
+        ("nmap", "nmap", lambda: find_tool("nmap")),
+        ("libpcap headers", "libpcap-dev", lambda: os.path.isfile("/usr/include/pcap.h")),
         ("ca-certificates", "ca-certificates", lambda: os.path.isdir("/etc/ssl/certs")),
     ]
     missing = []
@@ -341,11 +345,12 @@ def scanning_tools():
             else:
                 go = download_go(work) if not DRY else "go"
             env = dict(os.environ, GOBIN=BIN_DIR, GOPATH=os.path.join(work, "gopath"),
-                       GOCACHE=os.path.join(work, "cache"), GOFLAGS="-buildvcs=false", CGO_ENABLED="0",
+                       GOCACHE=os.path.join(work, "cache"), GOFLAGS="-buildvcs=false", CGO_ENABLED="0", GOTOOLCHAIN="auto",
                        PATH=os.path.dirname(go) + os.pathsep + os.environ.get("PATH", ""))
             for name in missing_go:
                 info(f"Building {name} (a few minutes the first time)")
-                run([go, "install", GO_TOOLS[name]], env=env)
+                # naabu links against libpcap, so it is the one tool that needs cgo
+                run([go, "install", GO_TOOLS[name]], env=dict(env, CGO_ENABLED="1") if name == "naabu" else env)
                 ok(f"{name} installed")
             run(["chmod", "-R", "u+w", work], check=False, quiet=True)   # Go's module cache is read-only
 
@@ -751,6 +756,7 @@ def main():
     p.add_argument("--branch", help="branch used for updates (default main)")
     p.add_argument("--skip-tools", action="store_true", help="do not install the scanning tools")
     p.add_argument("--skip-system", action="store_true", help="do not install system packages")
+    p.add_argument("--tools-only", action="store_true", help="only install missing packages and scanning tools")
     ARGS = p.parse_args()
     DRY, YES = ARGS.dry_run, ARGS.yes
 
@@ -759,6 +765,10 @@ def main():
     say("\033[1mWatchtower installer\033[0m" + ("  (dry run: nothing is changed)" if DRY else ""))
     if ARGS.uninstall:
         return uninstall()
+    if ARGS.tools_only:
+        system_packages()
+        scanning_tools()
+        return ok("Tools are ready")
 
     if not ARGS.skip_system:
         system_packages()

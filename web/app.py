@@ -12,7 +12,7 @@ from urllib.parse import urlparse
 
 import pymongo.errors
 from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response
-from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse
+from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict
 
@@ -20,6 +20,9 @@ from config import runtime_config
 import time
 
 from core import preflight, run_control
+from web import network as netscope
+from web import tools as toolbox
+from network import schedule as netschedule
 from web import auth, cron, db, notify, onboarding, scan, search, settings_api, targets, updater
 
 COOKIE = "wt_session"
@@ -80,6 +83,22 @@ class ResetConfirmBody(Body):
 class CompanyBody(Body):
     name: str
     domains: List[str] = []
+
+
+class NetworkBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    text: str
+    exclude: bool = False
+
+
+class NetScheduleBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    enabled: bool
+    time: str
+    every: str
+    day: int
+    rate: int
+    passive: bool
 
 
 class DomainBody(Body):
@@ -412,6 +431,80 @@ def create_app(announce=None):
     @app.delete("/api/targets/{company}")
     def delete_company(company: str, user: str = Depends(current_user)):
         return targets.delete_company(company)
+
+    @app.get("/api/net/companies")
+    def net_companies(user: str = Depends(current_user)):
+        return {"companies": netscope.listing()}
+
+    @app.get("/api/net/asn/{asn}")
+    def net_asn(asn: str, user: str = Depends(current_user)):
+        return netscope.prefixes(asn)
+
+    @app.post("/api/net/{company}/scope")
+    def net_add(company: str, body: NetworkBody, user: str = Depends(current_user)):
+        needs_setup()
+        return netscope.add(company, body.text, body.exclude)
+
+    @app.delete("/api/net/{company}/scope")
+    def net_remove(company: str, value: str, exclude: bool = False, user: str = Depends(current_user)):
+        return netscope.remove(company, value, exclude)
+
+    @app.get("/api/net/status")
+    def net_status(user: str = Depends(current_user)):
+        return netscope.control.status()
+
+    @app.post("/api/net/stop")
+    def net_stop(user: str = Depends(current_user)):
+        return {"stopped": netscope.control.stop()}
+
+    @app.post("/api/net/{company}/scan", status_code=202)
+    def net_scan(company: str, passive: bool = False, rate: int = 0, user: str = Depends(current_user)):
+        return netscope.start(company, passive, rate)
+
+    @app.get("/api/net/{company}/results")
+    def net_results(company: str, q: str = "", page: int = 1, user: str = Depends(current_user)):
+        return netscope.results(company, q, page)
+
+    @app.get("/api/net/schedule")
+    def net_schedule(user: str = Depends(current_user)):
+        return netschedule.get()
+
+    @app.put("/api/net/schedule")
+    def net_schedule_put(body: NetScheduleBody, user: str = Depends(current_user)):
+        try:
+            return netschedule.put(body.enabled, body.time, body.every, body.day, body.rate, body.passive)
+        except cron.CronError as e:
+            return invalid(str(e))
+
+    @app.get("/api/net/{company}/ip/{ip}")
+    def net_host(company: str, ip: str, user: str = Depends(current_user)):
+        return netscope.host(company, ip)
+
+    @app.get("/api/net/{company}/export.csv")
+    def net_export(company: str, user: str = Depends(current_user)):
+        return Response(netscope.export_csv(company), media_type="text/csv",
+                        headers={"Content-Disposition": 'attachment; filename="network.csv"'})
+
+    @app.get("/api/net/{company}/summary")
+    def net_summary(company: str, user: str = Depends(current_user)):
+        return netscope.summary(company)
+
+    @app.post("/api/net/scan", status_code=202)
+    def net_scan_all(passive: bool = False, rate: int = 0, user: str = Depends(current_user)):
+        return netscope.start(None, passive, rate)
+
+    @app.post("/api/net/{company}/ip/{ip}/fullscan", status_code=202)
+    def net_full_scan(company: str, ip: str, user: str = Depends(current_user)):
+        return netscope.start(company, False, None, ip)
+
+    @app.get("/api/tools")
+    def tools_status(user: str = Depends(current_user)):
+        return toolbox.status()
+
+    @app.post("/api/tools/install", status_code=202)
+    def tools_install(user: str = Depends(current_user)):
+        toolbox.install()
+        return toolbox.status()
 
     def schedule_view():
         info = cron.get()

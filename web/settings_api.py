@@ -7,7 +7,7 @@ from config import runtime_config, settings
 SECRET = ["TELEGRAM_BOT_TOKEN", "DISCORD_WEBHOOK_URL", "SHODAN_API_KEY", "CHAOS_API_KEY",
           "GITHUB_TOKEN", "DNSDUMPSTER_API_KEY"]
 PLAIN = ["TELEGRAM_CHAT_ID", "WORDLIST_PATH", "RESOLVER_PATH", "THREADS"]
-TOOLS = ["subfinder", "chaos", "dnsx", "httpx", "massdns", "puredns", "shosubgo", "github-subdomains"]
+from web.tools import TOOLS
 
 
 def _is_set(key, value):

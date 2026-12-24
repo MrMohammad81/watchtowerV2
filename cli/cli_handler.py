@@ -97,7 +97,17 @@ def process_domain(domain, program_name):
         logger.warning(f"⚠️ No passive results for {domain}; continuing with bruteforce")
 
     processor = DomainProcessor(domain, program_name)
-    processor.process(fetcher_results)
+    processor.process(with_network_finds(fetcher_results, processor, domain))
+
+
+def with_network_finds(results, processor, domain):
+    """Add names the network scan discovered under this domain."""
+    try:
+        found = [d["_id"] for d in processor.mongo.db["net_seeds"].find({"domain": domain.lower()})]
+    except Exception as e:      # never let this stop a domain scan
+        logger.warning(f"⚠️ Could not read network finds for {domain}: {e}")
+        return results
+    return list(dict.fromkeys(list(results) + found))
 
 
 def collect_jobs(programs):

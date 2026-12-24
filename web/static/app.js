@@ -291,7 +291,8 @@ function renderTopbar() {
     h('span', { class: 'stt', role: 'status' }, statusDot(sum), `${sum.text}${sum.sub ? ' · ' + sum.sub : ''}`),
     h('button', { class: 'btn ' + (sum.run ? 'dan' : 'pri'), type: 'button', disabled: S.busy || (!sum.run && problems.length > 0),
       title: !sum.run && problems.length ? problems.join(' ') : null, text: sum.run ? 'Stop scan' : 'Run scan',
-      onclick: () => scanAction(sum.run ? 'stop' : 'start') }));
+      onclick: () => scanAction(sum.run ? 'stop' : 'start') }),
+    netScanButton());
 }
 function renderSide() {
   const r = route(); const p = r.parts;
@@ -312,6 +313,11 @@ function renderSide() {
       const a = nav(d.name, href(['c', c.name, 'd', d.name]), on, d.subdomains);
       a.classList.add('sub');
       items.push(a);
+    }
+    if (open) {
+      const net = nav('Network', href(['c', c.name, 'net']), p[0] === 'c' && p[1] === c.name && p[2] === 'net');
+      net.classList.add('sub', 'netz');
+      items.push(net);
     }
   }
   side.replaceChildren(
@@ -346,6 +352,10 @@ async function pollScan() {
     S.scan = await api('/api/scan/status');
     if (document.getElementById('topbar')) { renderTopbar(); renderSide(); }
     if (was && !S.scan.running) { S.tree = null; if (S.refresh) S.refresh(); else render(); }
+    const netWas = S.net && S.net.running;
+    S.net = await api('/api/net/status');
+    if (document.getElementById('topbar')) renderTopbar();
+    if (netWas && !S.net.running && onNetworkPage()) render();
   } catch (e) { /* the next poll tries again */ }
 }
 function startPolling() { stopPolling(); pollTimer = setInterval(pollScan, 5000); }
@@ -520,7 +530,7 @@ async function overviewView(token) {
       h('ul', { class: 'changes' }, ...data.scan.problems.map((t) => h('li', { text: t })))) : null;
   view.replaceChildren(
     pageHead('Overview', h('span', { class: 'crumbs', text: 'All companies' })),
-    notReady,
+    ...(notReady ? [notReady] : []),
     h('div', { class: 'kpis' },
       kpi('Live subdomains', data.subdomains, 'responding to httpx'),
       kpi('Domains monitored', data.domains, `across ${num(data.companies)} ${data.companies === 1 ? 'company' : 'companies'}`),
@@ -534,6 +544,7 @@ async function overviewView(token) {
       h('div', { class: 'rail' },
         h('div', { class: 'card panel' }, h('h2', { text: 'Recent changes' }), feed),
         h('div', { class: 'card panel' }, h('h2', { text: 'Notifications' }), h('ul', { class: 'feed' }, notif('Telegram', data.notifications.telegram), notif('Discord', data.notifications.discord))))));
+  view.insertBefore(overviewNetworkCard(token), view.querySelector('.cols'));
   S.refresh = () => render();
 }
 
@@ -639,6 +650,7 @@ async function listView(token) {
 
   view.replaceChildren(
     pageHead(title, crumbs),
+    ...(company && !domain ? [companySwitch(company, 'domains')] : []),
     h('div', { class: 'tabs', role: 'navigation', 'aria-label': 'Views' }, tabLink('subdomains', 'Subdomains', scope.subdomains), tabLink('new', 'New (24h)', scope.new_24h), tabLink('updates', 'Updates')),
     split);
 
@@ -759,7 +771,8 @@ async function targetsView(token) {
             h('th', { scope: 'row', 'data-label': 'Domain' }, h('a', { class: 'lnk mono', href: href(['c', sel.name, 'd', d.name]), text: d.name })),
             h('td', { 'data-label': 'Subdomains', text: num(d.subdomains) }), h('td', { 'data-label': 'New (24h)', text: num(d.new_24h) }), h('td', { 'data-label': 'BruteForce', text: num(d.bruteforce) }),
             h('td', { class: 'wide' }, h('button', { class: 'btn dan', type: 'button', 'aria-label': `Remove ${d.name}`, text: 'Remove', onclick: () => removeDomain(d) }))))))) : stateBox('', 'No domains yet. Add one above.')),
-      h('div', { class: 'card danger-zone' }, h('div', {}, h('strong', { text: `Delete ${sel.name}` }), h('p', { class: 'muted', text: 'Removes all its domains and stored subdomains.' })),
+      targetNetworkCard(sel.name),
+      h('div', { class: 'card danger-zone' }, h('div', {}, h('strong', { text: `Delete ${sel.name}` }), h('p', { class: 'muted', text: 'Removes all its domains, stored subdomains and network results.' })),
         h('button', { class: 'btn dan', type: 'button', text: 'Delete company', onclick: deleteCompany })));
   }
   view.replaceChildren(pageHead('Targets', h('span', { class: 'crumbs', text: 'Companies and the domains Watchtower scans' })),
@@ -904,7 +917,7 @@ async function settingsView(token) {
   const updateCard = card('Updates', upBox, upMsg, upd.supported ? checkBtn : null);
 
   /* tools */
-  const toolsCard = card('External tools', ...Object.entries(cfg.tools).map(([n, ok]) => h('div', { class: 'kv' }, h('span', { class: 'mono', text: n }), h('span', {}, h('span', { class: 'chip ' + (ok ? 'c2' : 'c4'), text: ok ? 'Installed' : 'Not found' })))));
+  const toolsCard = card('External tools', ...Object.entries(cfg.tools).map(([n, ok]) => h('div', { class: 'kv' }, h('span', { class: 'mono', text: n }), h('span', {}, h('span', { class: 'chip ' + (ok ? 'c2' : 'c4'), text: ok ? 'Installed' : 'Not found' })))), toolInstaller(token));
 
   /* security */
   const cur = field('Current password', 'password', { autocomplete: 'current-password', required: true });
@@ -922,10 +935,358 @@ async function settingsView(token) {
   const securityCard = card('Security', secForm);
 
   view.replaceChildren(pageHead('Settings', h('span', { class: 'crumbs', text: 'Account and scanner configuration' })),
-    h('div', { class: 'cols' }, h('div', { class: 'grow stack' }, stepCard('keys'), keysCard, scheduleCard, pathsCard, securityCard), h('div', { class: 'rail' }, toolsCard, updateCard)));
+    h('div', { class: 'cols' }, h('div', { class: 'grow stack' }, stepCard('keys'), keysCard, scheduleCard, netSchedulePanel(), pathsCard, securityCard), h('div', { class: 'rail' }, toolsCard, updateCard)));
 }
 
 /* ------------------------------ render ------------------------------ */
+/* ------------------------------ Network ------------------------------ */
+const netErr = (e) => (e && e.data && e.data.message) || errText(e);
+const PRIO = { high: 'c5', medium: 'c4', low: 'c0' };
+const chip = (text, cls, title) => h('span', { class: `chip ${cls || 'c0'}`, text, title });
+const serviceName = (s) => (s ? [s.product || s.name, s.version].filter(Boolean).join(' ') : '');
+const statusClass = (n) => (n >= 500 ? 'c5' : n >= 400 ? 'c404' : n >= 300 ? 'c3' : 'c2');
+const cveChip = (c) => h('a', { class: `chip ${c.kev ? 'c5' : (c.cvss || 0) >= 7 ? 'c4' : 'c0'}`, target: '_blank', rel: 'noopener noreferrer',
+  href: `https://nvd.nist.gov/vuln/detail/${encodeURIComponent(c.id)}`, title: c.kev ? 'Exploited in the wild (KEV)' : 'Possible, by version only',
+  text: `${c.id}${c.cvss ? ' ' + c.cvss : ''}${c.kev ? ' KEV' : ''}` });
+const statTile = (label, value, onclick) => h(onclick ? 'button' : 'div', { class: 'stat', type: onclick ? 'button' : null, onclick },
+  h('span', { text: label }), h('strong', { text: num(value) }));
+
+function portRow(r) {
+  const w = r.web, t = r.tls;
+  return h('div', { class: 'net-port' },
+    h('strong', { class: 'net-num mono', text: String(r.port) }),
+    h('div', { class: 'net-what' },
+      h('div', { class: 'net-line' },
+        h('span', { class: 'net-svc', text: serviceName(r.service) || (r.state === 'passive' ? 'Not checked yet' : 'Unknown service') }),
+        w ? chip(String(w.status), statusClass(w.status)) : null,
+        r.state === 'passive' ? chip('passive only', 'c3') : null),
+      w && w.title ? h('div', { class: 'net-sub', text: w.title }) : null,
+      t ? h('div', { class: 'net-sub muted', text: `Certificate: ${t.cn}` }) : null,
+      ...(r.vhosts || []).map((v) => h('div', { class: 'net-sub', text: `Virtual host ${v.name}: ${v.status} ${v.title}` })),
+      h('div', { class: 'net-line' }, ...(r.tags || []).map((x) => h('span', { class: 'tag', text: x })),
+        r.cve_total ? chip(`${r.cve_total} possible CVE`, (r.cves || []).some((c) => c.kev) ? 'c5' : 'c4') : null)),
+    r.priority ? chip(r.priority, PRIO[r.priority]) : h('span'));
+}
+
+function hostCard(company, ip, rows) {
+  const names = rows[0].domains.filter((d) => d.in_scope).map((d) => d.name);
+  const top = ['high', 'medium', 'low'].find((p) => rows.some((r) => r.priority === p));
+  return h('article', { class: `card net-host ${top || ''}` },
+    h('a', { class: 'net-head', href: href(['c', company, 'net', 'ip', ip]) },
+      h('span', { class: 'net-ip mono', text: ip }),
+      h('span', { class: 'muted', text: `${rows.length} ${rows.length === 1 ? 'port' : 'ports'}` }),
+      h('span', { class: 'net-more', text: 'Details' })),
+    names.length ? h('div', { class: 'net-names' }, ...names.slice(0, 3).map((n) => h('span', { class: 'tag', text: n })),
+      names.length > 3 ? h('span', { class: 'muted', text: `+${names.length - 3} more` }) : null) : null,
+    ...rows.map(portRow));
+}
+
+function resultsPanel(company, token, refreshStats) {
+  const base = `/api/net/${encodeURIComponent(company)}`;
+  const statusText = h('div', { class: 'net-status', role: 'status' });
+  const bar = h('progress', { class: 'net-progress', max: '1', value: '0', 'aria-label': 'Scan progress' });
+  const passive = h('input', { type: 'checkbox' });
+  const rate = h('input', { class: 'fld', type: 'number', min: '1', max: '10000', placeholder: 'From Settings' });
+  const search = h('input', { class: 'fld', type: 'search', placeholder: 'Search IP, domain, port or CVE', 'aria-label': 'Search results', value: S.netQuery || '' });
+  const filters = h('div', { class: 'net-filters' });
+  const list = h('div', { class: 'net-list' });
+  const pager = h('div', { class: 'net-pager' });
+  let page = 1;
+  const fail = (e) => { if (!e.handled) statusText.textContent = netErr(e); };
+  const paint = () => filters.replaceChildren(...[['All', ''], ['High priority', 'priority:high'], ['Databases', 'tag:database'],
+    ['Remote access', 'tag:remote-access'], ['Login panels', 'tag:login-or-admin'], ['Web', 'tag:web'], ['KEV', 'tag:kev']]
+    .map(([label, q]) => h('button', { class: 'net-filter', type: 'button', text: label, 'aria-pressed': String(search.value === q),
+      onclick: () => { search.value = q; page = 1; load(); } })));
+  const load = async () => {
+    S.netQuery = search.value; paint();
+    try {
+      const data = await api(`${base}/results?${new URLSearchParams({ q: search.value, page })}`);
+      const hosts = new Map();
+      data.rows.forEach((r) => hosts.set(r.ip, [...(hosts.get(r.ip) || []), r]));
+      const pages = Math.max(1, Math.ceil(data.total / data.size));
+      list.replaceChildren(...(hosts.size ? [...hosts].map(([ip, rows]) => hostCard(company, ip, rows))
+        : [stateBox('', search.value ? 'Nothing matches this search.' : 'No results yet. Start a scan to fill this list.')]));
+      pager.replaceChildren(...(pages > 1 ? [
+        h('button', { class: 'btn', type: 'button', text: 'Previous', disabled: page <= 1, onclick: () => { page--; load(); } }),
+        h('span', { class: 'muted', text: `Page ${page} of ${pages}` }),
+        h('button', { class: 'btn', type: 'button', text: 'Next', disabled: page >= pages, onclick: () => { page++; load(); } })] : []));
+    } catch (e) { fail(e); }
+  };
+  const start = h('button', { class: 'btn pri', type: 'button', text: 'Start scan' });
+  const stop = h('button', { class: 'btn dan', type: 'button', text: 'Stop', hidden: true });
+  let wasRunning = false;
+  const poll = async () => {
+    if (token !== S.token || !list.isConnected) return;
+    try {
+      const s = await api('/api/net/status');
+      const mine = s.company === company;
+      statusText.textContent = !s.result ? 'No scan has run yet' : `${s.running ? 'Scanning' : 'Last scan ' + s.result}${s.company ? ', ' + s.company : ''}${s.total ? `: ${s.done} of ${s.total} blocks` : ''}${s.error ? '. ' + s.error : ''}`;
+      bar.max = s.total || 1; bar.value = mine || s.running ? s.done || 0 : 0;
+      start.hidden = !!s.running; stop.hidden = !s.running;
+      if (wasRunning && !s.running) { load(); refreshStats(); }
+      wasRunning = s.running;
+      if (s.running) setTimeout(poll, 5000);
+    } catch (e) { fail(e); }
+  };
+  const act = async (url) => { try { await api(url, { method: 'POST' }); wasRunning = true; poll(); } catch (e) { fail(e); } };
+  start.addEventListener('click', () => act(`${base}/scan?passive=${passive.checked}&rate=${Number(rate.value) || 0}`));
+  stop.addEventListener('click', () => act('/api/net/stop'));
+  search.addEventListener('input', debounce(() => { page = 1; load(); }, 300));
+  const el = h('div', { class: 'net-stack' },
+    h('div', { class: 'card panel' },
+      h('div', { class: 'net-scanbar' }, statusText, start, stop), bar,
+      h('details', {}, h('summary', { text: 'Scan options' }),
+        h('div', { class: 'net-stack' }, h('label', { class: 'net-check' }, passive, ' Passive only, send nothing to the targets'),
+          h('label', { class: 'lbl' }, 'Packets per second', rate)))),
+    search, filters, list, pager,
+    h('a', { class: 'btn', href: `${base}/export.csv`, download: '', text: 'Download CSV' }));
+  queueMicrotask(() => { load(); poll(); });
+  return { el, filter: (q) => { search.value = q; page = 1; load(); } };
+}
+
+function scopePanel(company) {
+  const msg = h('div', { role: 'alert' });
+  const url = `/api/net/${encodeURIComponent(company.name)}/scope`;
+  const fail = (e) => { if (!e.handled) msg.replaceChildren(h('div', { class: 'alert err', text: netErr(e) })); };
+  const run = async (fn) => { try { await fn(); render(); } catch (e) { fail(e); } };
+  const add = (text, exclude) => run(() => api(url, { method: 'POST', body: { text, exclude } }));
+  const preview = h('div', {});
+  const prefixes = async (asn) => {
+    preview.replaceChildren(stateBox('', 'Asking RIPEstat…'));
+    try {
+      const data = await api(`/api/net/asn/${asn}`);
+      const boxes = data.prefixes.map((p) => h('input', { type: 'checkbox', value: p }));
+      preview.replaceChildren(h('div', { class: 'card panel' }, h('h2', { text: `Prefixes of ${data.asn}` }),
+        h('p', { class: 'muted', text: 'Tick only the ones the program lists as in scope.' }),
+        ...boxes.map((b) => h('label', { class: 'net-check mono' }, b, ' ' + b.value)),
+        h('button', { class: 'btn pri', type: 'button', text: 'Add selected',
+          onclick: () => add(boxes.filter((b) => b.checked).map((b) => `${data.asn} | ${b.value}`).join('\n'), false) })));
+    } catch (e) { preview.replaceChildren(); fail(e); }
+  };
+  const form = (title, hint, button, exclude) => {
+    const box = h('textarea', { class: 'fld mono', rows: '4', placeholder: hint, 'aria-label': title });
+    return h('div', { class: 'card panel' }, h('h2', { text: title }), box,
+      h('button', { class: 'btn pri', type: 'button', text: button, onclick: () => add(box.value, exclude) }));
+  };
+  const row = (label, value, exclude) => h('div', { class: 'net-scope-row' },
+    h('div', { class: 'net-what' }, h('span', { class: 'mono', text: value }), label !== value ? h('span', { class: 'muted', text: label }) : null),
+    !exclude && /^AS\d+$/.test(value) ? h('button', { class: 'btn', type: 'button', text: 'Show prefixes', onclick: () => prefixes(value) }) : null,
+    h('button', { class: 'linkbtn', type: 'button', text: 'Remove', onclick: () => {
+      if (confirm(`Remove ${value}?`)) run(() => api(`${url}?value=${encodeURIComponent(value)}&exclude=${exclude}`, { method: 'DELETE' }));
+    } }));
+  const s = company.summary;
+  return h('div', { class: 'net-stack' }, msg,
+    h('div', { class: 'card panel' }, h('h2', { text: 'In scope' }),
+      h('p', { class: 'muted', text: `${num(s.ipv4_addresses)} IPv4 addresses and ${s.ipv6_ranges} IPv6 ranges. A top 100 port scan takes ${s.top100_hours < 0.1 ? 'a few minutes' : 'about ' + s.top100_hours + ' h'} at 1000 packets per second.` }),
+      ...(company.items.length ? company.items.map((i) => row(i.label, i.value, false)) : [h('p', { class: 'muted', text: 'Add an IP, a range or an ASN below.' })])),
+    preview, form('Add targets', 'One per line: IP, CIDR, ASN, or label | value', 'Add to scope', false),
+    company.exclude.length ? h('div', { class: 'card panel' }, h('h2', { text: 'Excluded' }), ...company.exclude.map((v) => row(v, v, true))) : null,
+    form('Exclude', 'IP, CIDR or domain, one per line', 'Add exclusion', true));
+}
+
+function netSchedulePanel() {
+  const msg = h('p', { class: 'muted', role: 'status' });
+  const info = h('p', { class: 'muted' });
+  const on = h('input', { type: 'checkbox' });
+  const passive = h('input', { type: 'checkbox' });
+  const every = h('select', { class: 'fld' }, ...[['daily', 'Every day'], ['2days', 'Every 2 days'], ['3days', 'Every 3 days'], ['weekly', 'Once a week'], ['monthly', 'Once a month']]
+    .map(([v, t]) => h('option', { value: v, text: t })));
+  const day = h('select', { class: 'fld' }, ...['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
+    .map((d, i) => h('option', { value: String(i), text: d })));
+  const dayRow = h('label', { class: 'lbl' }, 'Day of the week', day);
+  const passiveRow = h('label', { class: 'net-check' }, passive, ' Run a passive scan on the other days');
+  const time = h('input', { class: 'fld', type: 'time' });
+  const rate = h('input', { class: 'fld', type: 'number', min: '1', max: '10000' });
+  const sync = () => { dayRow.style.display = every.value === 'weekly' ? '' : 'none'; passiveRow.style.display = every.value === 'daily' ? 'none' : ''; };
+  every.addEventListener('change', sync);
+  const show = (s) => {
+    on.checked = s.enabled; on.disabled = !s.supported; every.value = s.every; day.value = String(s.day);
+    time.value = s.time; rate.value = s.rate; passive.checked = s.passive; sync();
+    info.textContent = s.supported ? `Server time zone: ${s.timezone} (UTC${s.utc_offset}). A run is skipped if a network scan is still going.`
+      : 'Scheduling needs cron (Linux or macOS). Scans can still be started by hand.';
+  };
+  const fail = (e) => { if (!e.handled) msg.textContent = netErr(e); };
+  api('/api/net/schedule').then(show).catch(fail);
+  return h('div', { class: 'card panel net-stack netz' }, h('h2', { text: 'Network scan schedule' }),
+    h('label', { class: 'net-check' }, on, ' Scan all networks automatically'),
+    h('label', { class: 'lbl' }, 'How often', every), dayRow,
+    h('label', { class: 'lbl' }, 'Time (server time)', time), passiveRow,
+    h('label', { class: 'lbl' }, 'Packets per second (also used by the Network scan button)', rate), info,
+    h('button', { class: 'btn pri', type: 'button', text: 'Save network schedule', onclick: async () => {
+      try {
+        show(await api('/api/net/schedule', { method: 'PUT', body: { enabled: on.checked, time: time.value, every: every.value, day: Number(day.value), rate: Number(rate.value), passive: passive.checked } }));
+        msg.textContent = 'Saved';
+      } catch (e) { fail(e); }
+    } }), msg);
+}
+
+/* Under the tool list: install what is missing, or say how to. */
+function toolInstaller(token) {
+  const box = h('div', { class: 'net-stack' });
+  const paint = (t) => {
+    if (!t.missing.length) return box.replaceChildren();
+    if (t.installing) {
+      box.replaceChildren(h('p', { class: 'muted', text: `Installing… this can take several minutes. Log: ${t.log}` }));
+      setTimeout(() => { if (token === S.token) api('/api/tools').then((n) => (n.installing || n.missing.length ? paint(n) : render())).catch(() => {}); }, 5000);
+    } else if (t.can_install) {
+      box.replaceChildren(h('button', { class: 'btn pri', type: 'button', text: 'Install missing tools',
+        onclick: () => api('/api/tools/install', { method: 'POST' }).then(paint).catch((e) => { if (!e.handled) toast(netErr(e), 'err'); }) }),
+        h('p', { class: 'muted', text: `If it fails, see ${t.log}` }));
+    } else {
+      box.replaceChildren(h('p', { class: 'muted', text: `To install them, run this in the project folder on the server: ${t.command}` }));
+    }
+  };
+  api('/api/tools').then(paint).catch(() => {});
+  return box;
+}
+
+/* The topbar button: same behaviour as "Run scan", for all networks. */
+function netScanButton() {
+  const running = !!(S.net && S.net.running);
+  return h('button', { class: `btn netz ${running ? 'dan' : 'pri'}`, id: 'net-scan', type: 'button', disabled: S.netBusy,
+    title: running ? `Scanning ${S.net.company || ''} ${S.net.done || 0}/${S.net.total || '?'}` : 'Scan all networks',
+    text: running ? `Stop network ${S.net.total ? Math.round(100 * (S.net.done || 0) / S.net.total) + '%' : ''}` : 'Network scan',
+    onclick: () => netScanAction(running ? 'stop' : 'start') });
+}
+
+async function netScanAction(kind) {
+  if (kind === 'stop') {
+    const ok = await confirmDialog({ title: 'Stop the network scan?', confirm: 'Stop scan', danger: true,
+      body: 'Blocks that already finished are saved. The next run continues from there.' });
+    if (!ok) return;
+  }
+  S.netBusy = true; renderTopbar();
+  try {
+    if (kind === 'start') { S.net = await api('/api/net/scan', { method: 'POST' }); toast('Network scan started.'); }
+    else { await api('/api/net/stop', { method: 'POST' }); S.net = await api('/api/net/status'); toast('Network scan stopped.'); }
+  } catch (e) { if (!e.handled) toast(netErr(e), 'err'); }
+  S.netBusy = false; renderTopbar();
+  if (onNetworkPage()) render();
+}
+
+const onNetworkPage = () => !route().parts[0] || route().parts[0] === 'overview' || route().parts[2] === 'net';
+
+
+/* The switch between the two halves of a company. */
+function companySwitch(company, on) {
+  return h('nav', { class: 'seg', 'aria-label': 'Company sections' },
+    h('a', { href: href(['c', company]), 'aria-current': on === 'domains' ? 'page' : null, text: 'Domains' }),
+    h('a', { class: 'netz', href: href(['c', company, 'net']), 'aria-current': on === 'network' ? 'page' : null, text: 'Network' }));
+}
+
+async function networkView(token) {
+  const view = document.getElementById('view');
+  const company = route().parts[1];
+  const head = () => pageHead(company, h('span', { class: 'crumbs', text: 'Network' }));
+  view.replaceChildren(head(), stateBox('', 'Loading…'));
+  const stats = h('div', { class: 'stats' });
+  let results = null;
+  const refreshStats = async () => {
+    try {
+      const s = await api(`/api/net/${encodeURIComponent(company)}/summary`);
+      const pick = (q) => () => results.filter(q);
+      stats.replaceChildren(statTile('Live hosts', s.hosts, pick('')), statTile('Open ports', s.open, pick('')),
+        statTile('High priority', s.high, pick('priority:high')), statTile('Known exploited', s.kev, pick('tag:kev')));
+    } catch (e) { if (!e.handled) stats.replaceChildren(h('p', { class: 'muted', text: netErr(e) })); }
+  };
+  try { await loadTree(); } catch (e) { if (!e.handled && token === S.token) view.replaceChildren(head(), stateBox('err', netErr(e), () => render())); return; }
+  if (token !== S.token) return;
+  renderSide();
+  results = resultsPanel(company, token, refreshStats);
+  view.replaceChildren(head(), companySwitch(company, 'network'), h('div', { class: 'net-stack netz' },
+    h('a', { class: 'linkbtn', href: href(['targets'], { c: company }), text: 'Edit IPs and ranges in Targets' }), stats, results.el));
+  refreshStats();
+}
+
+/* Scope editor shown on the Targets page, below the domains. */
+function targetNetworkCard(company) {
+  const box = h('section', { class: 'netz net-section', 'aria-label': 'Network' });
+  const load = async () => {
+    try {
+      const found = (await api('/api/net/companies')).companies.find((c) => c.name === company);
+      if (!found) return;
+      box.replaceChildren(h('div', { class: 'net-title' }, h('h2', { text: 'Network' }),
+        h('a', { class: 'btn', href: href(['c', company, 'net']), text: 'View results' })), scopePanel(found));
+    } catch (e) { if (!e.handled) box.replaceChildren(stateBox('err', netErr(e), load)); }
+  };
+  load();
+  return box;
+}
+
+/* Network totals and scan status on the Overview page. */
+function overviewNetworkCard(token) {
+  const stats = h('div', { class: 'stats' });
+  const status = h('div', { class: 'net-status', role: 'status' });
+  const bar = h('progress', { class: 'net-progress', max: '1', value: '0', 'aria-label': 'Network scan progress' });
+  const fail = (e) => { if (!e.handled) status.textContent = netErr(e); };
+  const totals = async () => {
+    try {
+      const names = (await api('/api/net/companies')).companies.filter((c) => c.items.length).map((c) => c.name);
+      const all = await Promise.all(names.map((n) => api(`/api/net/${encodeURIComponent(n)}/summary`)));
+      const sum = (key) => all.reduce((a, x) => a + x[key], 0);
+      stats.replaceChildren(statTile('Live hosts', sum('hosts')), statTile('Open ports', sum('open')),
+        statTile('High priority', sum('high')), statTile('Known exploited', sum('kev')));
+    } catch (e) { if (!e.handled) stats.replaceChildren(h('p', { class: 'muted', text: netErr(e) })); }
+  };
+  let wasRunning = false;
+  const poll = async () => {
+    if (token !== S.token) return;
+    try {
+      const s = await api('/api/net/status');
+      status.textContent = !s.result ? 'No network scan has run yet' : `${s.running ? 'Scanning' : 'Last scan ' + s.result}${s.company ? ', ' + s.company : ''}${s.total ? `: ${s.done} of ${s.total} blocks` : ''}${s.error ? '. ' + s.error : ''}`;
+      bar.max = s.total || 1; bar.value = s.done || 0;
+      if (wasRunning && !s.running) totals();
+      wasRunning = s.running;
+      if (s.running) setTimeout(poll, 5000);
+    } catch (e) { fail(e); }
+  };
+  totals(); queueMicrotask(poll);
+  return h('section', { class: 'netz net-section net-stack', 'aria-label': 'Network' },
+    h('h2', { class: 'net-status', text: 'Network' }), status, bar, stats,
+    h('a', { class: 'linkbtn', href: '#/settings', text: 'Network schedule in Settings' }));
+}
+
+async function ipView(token) {
+  const view = document.getElementById('view');
+  const [, company, , , ip] = route().parts;
+  view.replaceChildren(pageHead('Host'), stateBox('', 'Loading…'));
+  let d;
+  try { d = await api(`/api/net/${encodeURIComponent(company)}/ip/${encodeURIComponent(ip)}`); }
+  catch (e) { if (!e.handled && token === S.token) view.replaceChildren(pageHead('Host'), stateBox('err', netErr(e), () => render())); return; }
+  if (token !== S.token) return;
+  const fact = (name, value) => (value ? [h('dt', { text: name }), h('dd', { text: value })] : []);
+  const service = (s) => {
+    const w = s.web || {}, t = s.tls || {};
+    return h('article', { class: `card panel net-host ${s.priority || ''}` },
+      h('div', { class: 'net-line' }, h('h2', { class: 'mono', text: `Port ${s.port}` }), s.priority ? chip(`${s.priority} priority`, PRIO[s.priority]) : null,
+        chip(s.state, s.state === 'open' ? 'c2' : 'c0'), w.status ? chip(`HTTP ${w.status}`, statusClass(w.status)) : null),
+      h('dl', { class: 'net-facts' }, ...fact('Service', serviceName(s.service)), ...fact('Page title', w.title), ...fact('Server', w.server),
+        ...fact('Technology', (w.tech || []).join(', ')), ...fact('Redirects to', w.location), ...fact('Certificate', t.cn),
+        ...fact('Certificate names', (t.san || []).join(', ')), ...fact('Issued by', t.issuer), ...fact('Expires', (t.expires || '').slice(0, 10)),
+        ...fact('Virtual hosts', (s.vhosts || []).map((v) => `${v.name} (${v.status} ${v.title})`).join(', ')),
+        ...fact('First seen', String(s.first_seen || '').slice(0, 10))),
+      (s.tags || []).length ? h('div', {}, ...s.tags.map((x) => h('span', { class: 'tag', text: x }))) : null,
+      (s.cves || []).length ? h('div', { class: 'net-stack' }, h('p', { class: 'muted', text: `${s.cve_total} possible CVEs by version. Verify before reporting.` }),
+        h('div', { class: 'net-line' }, ...s.cves.map(cveChip))) : null,
+      w.url && safeHref(w.url) ? h('a', { class: 'btn', href: w.url, target: '_blank', rel: 'noopener noreferrer', text: 'Open page' }) : null);
+  };
+  const block = (title, empty, kids) => h('div', { class: 'card panel' }, h('h2', { text: title }), ...(kids.length ? kids : [h('p', { class: 'muted', text: empty })]));
+  view.replaceChildren(pageHead(d.ip, h('span', { class: 'crumbs', text: `${company}, network` })), h('a', { class: 'linkbtn', href: href(['c', company, 'net']), text: 'Back to network results' }),
+    h('button', { class: 'btn netz', type: 'button', text: 'Full port scan', disabled: !!(S.net && S.net.running), onclick: async () => {
+      if (!(await confirmDialog({ title: `Scan all ports of ${d.ip}?`, confirm: 'Start scan', body: 'All 65535 ports of this address are scanned. Check that the program rules allow it.' }))) return;
+      try { S.net = await api(`/api/net/${encodeURIComponent(company)}/ip/${encodeURIComponent(d.ip)}/fullscan`, { method: 'POST' }); toast('Full port scan started.'); renderTopbar(); }
+      catch (e) { if (!e.handled) toast(netErr(e), 'err'); }
+    } }),
+    d.ptr.length ? h('p', { class: 'muted', text: `Reverse DNS: ${d.ptr.join(', ')}` }) : null,
+    ...d.services.map(service),
+    block('Domains', 'No domain is linked to this address yet.', d.names.map((n) => h('div', { class: 'net-scope-row' },
+      h('div', { class: 'net-what' }, h('span', { class: 'mono', text: n.name }), h('span', { class: 'muted', text: `Found in ${n.sources.join(', ')}` })),
+      chip(n.in_scope ? 'in scope' : 'out of scope', n.in_scope ? 'c2' : 'c0'), n.verified ? chip('DNS verified', 'c3') : null))),
+    block('History', 'No changes recorded yet.', d.changes.map((c) => h('div', { class: 'net-event' },
+      h('time', { class: 'muted mono', text: String(c.at).slice(0, 16).replace('T', ' ') }),
+      h('span', { text: [c.event.replace('-', ' '), c.port ? `port ${c.port}` : '', c.name || (c.what || []).join(', ')].filter(Boolean).join(' ') })))));
+}
+
 async function render() {
   const token = ++S.token;
   closeDetail();
@@ -956,6 +1317,7 @@ async function render() {
   renderTopbar(); renderSide(); renderOnboard(); setDrawer(false);
   const view = document.getElementById('view');
   if (!first) return overviewView(token);
+  if (first === 'c' && route().parts[2] === 'net') return route().parts[3] === 'ip' ? ipView(token) : networkView(token);
   if (first === 'all' || first === 'c') return listView(token);
   if (first === 'targets') return targetsView(token);
   if (first === 'notifications') return notificationsView(token);

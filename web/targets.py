@@ -14,6 +14,7 @@ import threading
 import yaml
 
 from core import run_control
+from network import control as network_control
 from web import db
 
 COMPANY_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
@@ -106,7 +107,7 @@ def _in_database(company, domain=None):
 
 
 def _no_scan():
-    if run_control.lock_is_held():
+    if run_control.lock_is_held() or network_control.running():
         raise TargetError(409, "scan_running", "A scan is running. Stop it, or wait for it to finish, before removing data.")
 
 

@@ -128,6 +128,10 @@ def main():
               "use --ssl-certfile/--ssl-keyfile or a reverse proxy with HTTPS.", flush=True)
 
     os.environ["WATCHTOWER_PUBLIC_URL"] = f"{'https' if https else 'http'}://{args.host}:{args.port}/"
+    from web import tools
+    if tools.install_after_update():
+        print("Installing tools this version needs; see data/run/tools-install.log", flush=True)
+
     uvicorn.run("web.app:app", host=args.host, port=args.port, log_level="info",
                 ssl_certfile=args.ssl_certfile, ssl_keyfile=args.ssl_keyfile)
 
