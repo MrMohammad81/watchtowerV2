@@ -5,6 +5,7 @@ Run it with `python3 run_web.py`. Every /api route except /api/auth/* needs a
 signed-in session.
 """
 import os
+import hashlib
 import re
 from contextlib import asynccontextmanager
 from typing import Dict, List, Literal, Optional, Union
@@ -562,7 +563,14 @@ def create_app(announce=None):
     @app.get("/", response_class=HTMLResponse)
     def index():
         with open(os.path.join(STATIC_DIR, "index.html"), "r", encoding="utf-8") as f:
-            return f.read()
+            page = f.read()
+        # Content-hashed URLs make browsers fetch new assets after every UI update.
+        for asset in ("app.css", "app.js"):
+            asset_path = os.path.join(STATIC_DIR, asset)
+            with open(asset_path, "rb") as asset_file:
+                version = hashlib.sha256(asset_file.read()).hexdigest()[:16]
+            page = page.replace(f"/static/{asset}", f"/static/{asset}?v={version}")
+        return HTMLResponse(page, headers={"Cache-Control": "no-store, max-age=0"})
 
     app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 

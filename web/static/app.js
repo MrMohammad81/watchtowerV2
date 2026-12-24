@@ -300,6 +300,8 @@ function renderSide() {
   const sum = scanSummary(S.scan);
   const nav = (label, to, on, badge) => h('a', { class: 'nav' + (on ? ' on' : ''), href: to, 'aria-current': on ? 'page' : null, onclick: () => setDrawer(false) }, label, badge != null ? h('b', { text: num(badge) }) : null);
   const items = [];
+  const globalNet = nav('Network', '#/network', p[0] === 'network');
+  globalNet.classList.add('netz');
   for (const c of (S.tree || [])) {
     const open = S.open.has(c.name) || (p[0] === 'c' && p[1] === c.name);
     const onCompany = p[0] === 'c' && p[1] === c.name && p[2] !== 'd';
@@ -323,6 +325,7 @@ function renderSide() {
   side.replaceChildren(
     brand(),
     nav('Overview', '#/', p.length === 0),
+    globalNet,
     nav('Targets', '#/targets', p[0] === 'targets'),
     h('div', { class: 'grp', text: 'COMPANIES' }),
     ...(items.length ? items : [h('p', { class: 'muted', text: S.tree ? 'No targets yet' : 'Loading…' })]),
@@ -1164,7 +1167,7 @@ async function netScanAction(kind) {
   if (onNetworkPage()) render();
 }
 
-const onNetworkPage = () => !route().parts[0] || route().parts[0] === 'overview' || route().parts[2] === 'net';
+const onNetworkPage = () => !route().parts[0] || route().parts[0] === 'overview' || route().parts[0] === 'network' || route().parts[2] === 'net';
 
 
 /* The switch between the two halves of a company. */
@@ -1246,6 +1249,87 @@ function overviewNetworkCard(token) {
     h('a', { class: 'linkbtn', href: '#/settings', text: 'Network schedule in Settings' }));
 }
 
+async function globalNetworkView(token) {
+  const view = document.getElementById('view');
+  const head = () => pageHead('Network', h('span', { class: 'crumbs', text: 'All companies · network assets' }));
+  view.replaceChildren(head(), stateBox('', 'Loading network overview…'));
+
+  try {
+    const data = await api('/api/net/companies');
+    if (token !== S.token) return;
+
+    const companies = data.companies || [];
+    const summaries = await Promise.all(companies.map(async (c) => {
+      if (!(c.items || []).length) return null;
+      try { return await api(`/api/net/${encodeURIComponent(c.name)}/summary`); }
+      catch (e) { return { error: netErr(e) }; }
+    }));
+    const scan = await api('/api/net/status').catch(() => null);
+    if (token !== S.token) return;
+
+    const total = (key) => summaries.reduce((n, s) => n + Number(s && s[key] || 0), 0);
+    const stats = h('div', { class: 'stats' },
+      statTile('Companies', companies.length),
+      statTile('With network scope', companies.filter((c) => (c.items || []).length).length),
+      statTile('Live hosts', total('hosts')),
+      statTile('Open ports', total('open')),
+      statTile('High priority', total('high')),
+      statTile('Known exploited', total('kev')));
+
+    const scanText = !scan || !scan.result
+      ? 'No network scan has run yet'
+      : `${scan.running ? 'Scanning' : 'Last scan ' + scan.result}${scan.company ? ' · ' + scan.company : ''}${scan.total ? ` · ${scan.done || 0} of ${scan.total} blocks` : ''}${scan.error ? ' · ' + scan.error : ''}`;
+    const scanPanel = h('section', { class: 'net-section net-stack' },
+      h('div', { class: 'net-title' },
+        h('h2', { text: 'Network scan status' }),
+        scan && scan.running ? chip('Running', 'c4') : chip('Ready', 'c2')),
+      h('p', { class: 'net-status', role: 'status', text: scanText }),
+      h('progress', { class: 'net-progress', max: scan && scan.total || 1, value: scan && scan.done || 0, 'aria-label': 'Network scan progress' }),
+      h('div', { class: 'net-line' },
+        h('a', { class: 'btn', href: '#/settings', text: 'Network schedule' }),
+        h('a', { class: 'btn', href: '#/targets', text: 'Manage targets' })));
+
+    const cards = companies.map((company, index) => {
+      const count = (company.items || []).length;
+      const summary = summaries[index];
+      const title = h('div', { class: 'net-title' },
+        h('h2', { text: company.name }),
+        chip(`${count} ${count === 1 ? 'scope' : 'scopes'}`, count ? 'c3' : 'c0'));
+
+      if (!count) {
+        return h('article', { class: 'card panel net-global-card' },
+          title,
+          h('p', { class: 'muted', text: 'No network scope has been configured for this company yet.' }),
+          h('a', { class: 'btn', href: href(['targets'], { c: company.name }), text: 'Configure network scope' }));
+      }
+      if (summary && summary.error) {
+        return h('article', { class: 'card panel net-global-card' },
+          title,
+          h('p', { class: 'alert err', text: summary.error }),
+          h('a', { class: 'btn netz', href: href(['c', company.name, 'net']), text: 'Open network' }));
+      }
+      return h('article', { class: 'card panel net-global-card' },
+        title,
+        h('div', { class: 'stats' },
+          statTile('Live hosts', summary && summary.hosts || 0),
+          statTile('Open ports', summary && summary.open || 0),
+          statTile('High priority', summary && summary.high || 0),
+          statTile('Known exploited', summary && summary.kev || 0)),
+        h('div', { class: 'net-global-scopes' },
+          ...(company.items || []).slice(0, 5).map((item) => h('span', { class: 'tag mono', text: item.value })),
+          (company.items || []).length > 5 ? h('span', { class: 'muted', text: `+${company.items.length - 5} more scopes` }) : null),
+        h('a', { class: 'btn netz', href: href(['c', company.name, 'net']), text: 'Open network results' }));
+    });
+
+    view.replaceChildren(
+      head(),
+      h('p', { class: 'muted', text: 'A unified overview of network assets across all companies. Open a company to search hosts, inspect services, certificates and possible CVEs.' }),
+      h('div', { class: 'netz net-stack' }, stats, scanPanel,
+        h('div', { class: 'net-global-grid' }, ...(cards.length ? cards : [stateBox('', 'No companies have been added yet. Add a company in Targets to get started.')]))));
+  } catch (e) {
+    if (!e.handled && token === S.token) view.replaceChildren(head(), stateBox('err', netErr(e), () => render()));
+  }
+}
 async function ipView(token) {
   const view = document.getElementById('view');
   const [, company, , , ip] = route().parts;
@@ -1317,6 +1401,7 @@ async function render() {
   renderTopbar(); renderSide(); renderOnboard(); setDrawer(false);
   const view = document.getElementById('view');
   if (!first) return overviewView(token);
+  if (first === 'network') return globalNetworkView(token);
   if (first === 'c' && route().parts[2] === 'net') return route().parts[3] === 'ip' ? ipView(token) : networkView(token);
   if (first === 'all' || first === 'c') return listView(token);
   if (first === 'targets') return targetsView(token);
