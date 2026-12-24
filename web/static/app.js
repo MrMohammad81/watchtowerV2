@@ -303,11 +303,17 @@ function renderSide() {
   const globalNet = nav('Network', '#/network', p[0] === 'network');
   globalNet.classList.add('netz');
   for (const c of (S.tree || [])) {
-    const open = S.open.has(c.name) || (p[0] === 'c' && p[1] === c.name);
+    const routeOpen = p[0] === 'c' && p[1] === c.name;
+      const open = S.openOverride.has(c.name)
+        ? S.openOverride.get(c.name)
+        : (S.open.has(c.name) || routeOpen);
     const onCompany = p[0] === 'c' && p[1] === c.name && p[2] !== 'd';
     items.push(h('div', { class: 'nav' + (onCompany ? ' on' : '') },
       h('button', { class: 'treebtn', type: 'button', 'aria-label': `${open ? 'Collapse' : 'Expand'} ${c.name}`, 'aria-expanded': String(open),
-        onclick: () => { open ? S.open.delete(c.name) : S.open.add(c.name); renderSide(); } }, icon(open ? 'down' : 'right', 14)),
+        onclick: () => {
+          S.openOverride.set(c.name, !open);
+          renderSide();
+        } }, icon(open ? 'down' : 'right', 14)),
       h('a', { href: href(['c', c.name]), class: 'lnk grow', onclick: () => setDrawer(false), text: c.name }),
       h('b', { text: num(c.subdomains) })));
     if (open) for (const d of c.domains) {
@@ -340,6 +346,7 @@ async function signOut() {
   S.authed = false; S.expired = false; S.tree = null; stopPolling(); go('/login'); render();
 }
 S.open = new Set();
+S.openOverride = new Map();
 
 async function loadTree(force) {
   if (!S.tree || force) { S.tree = (await api('/api/tree')).companies; }
