@@ -2,6 +2,7 @@
 import ipaddress
 
 from network import control, cve, ipv6, names, passive, ports, scope, services
+from utils import logger
 
 
 def work_units(values, exclude):
@@ -72,15 +73,29 @@ def run(company, values, exclude, store, rate=1000, active=True, fresh=False, re
     known = names.resolve({n for n in map(names.clean, store.known_names(roots)) if n})
     units = work_units(values, exclude)
     units += [u for u in ipv6.discover(values, exclude, set().union(set(), *known.values()), active) if u not in units]
+    failed = 0
     for unit in units:
         if unit not in done:
-            scan_unit(unit, values, exclude, store, rate, active, roots, excluded, known)
-            done.add(unit)
-            saved[mode] = sorted(done)
-            control.write_json(path, saved)
+            try:
+                scan_unit(unit, values, exclude, store, rate, active, roots, excluded, known)
+            except Exception as e:
+                # One bad block (a tool crash, a timeout, a bad response) must not cost every
+                # other block and company their progress. It stays undone and is retried next run.
+                failed += 1
+                logger.error(f"{company}: block {unit} failed, will retry next run: {e!r}")
+            else:
+                done.add(unit)
+                saved[mode] = sorted(done)
+                control.write_json(path, saved)
         report(len(done & set(units)), len(units))
-    saved[mode] = []            # cycle complete: the next run starts over
+    if failed:
+        # Keep the successes and retry only what failed, instead of redoing all of it.
+        logger.warning(f"{company}: {failed} block(s) failed this run and will be retried next time")
+        saved[mode] = sorted(done)
+    else:
+        saved[mode] = []        # a clean full cycle: the next run starts over, from scratch
     control.write_json(path, saved)
+    return failed
 
 
 def scan_host(address, values, exclude, store, rate=1000, roots=()):

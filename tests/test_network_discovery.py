@@ -189,11 +189,31 @@ class DiscoveryTests(unittest.TestCase):
         with mock.patch.object(runner.passive, "internetdb", return_value={}), \
              mock.patch.object(runner.passive, "ptr", return_value={}), \
              mock.patch.object(runner.ports, "naabu", naabu):
-            with self.assertRaises(ports.PortScanError):
-                runner.run("t", values, [], fake)
-            runner.run("t", values, [], fake)
+            # One bad block must not raise and must not stop the rest of the scan.
+            failed = runner.run("t", values, [], fake)
+            self.assertEqual(failed, 1)
+            runner.run("t", values, [], fake)      # the failed block alone is retried
         self.assertEqual(calls, ["141.203.0.0", "141.203.1.0", "141.203.1.0"])
         self.assertEqual([f for _, f in fake.saved], [{("141.203.0.0", 80)}, {("141.203.1.0", 80)}])
+
+    def test_block_failure_does_not_abort_the_scan(self):
+        fake, seen = FakeStore(), []
+
+        def scan_unit(unit, *a, **k):
+            seen.append(unit)
+            if unit == "10.0.1.0/24":
+                raise RuntimeError("simulated tool crash")
+
+        with mock.patch.object(runner, "scan_unit", scan_unit), \
+             mock.patch.object(runner, "work_units", return_value=["10.0.0.0/24", "10.0.1.0/24", "10.0.2.0/24"]), \
+             mock.patch.object(runner.ipv6, "discover", return_value=[]), \
+             mock.patch.object(runner.names, "resolve", return_value={}):
+            failed = runner.run("isolation-test", ["10.0.0.0/22"], [], fake, fresh=True)
+            self.assertEqual(seen, ["10.0.0.0/24", "10.0.1.0/24", "10.0.2.0/24"])  # all three attempted
+            self.assertEqual(failed, 1)
+            seen.clear()
+            runner.run("isolation-test", ["10.0.0.0/22"], [], fake)   # not fresh: only the failed one is retried
+        self.assertEqual(seen, ["10.0.1.0/24"])
 
 
 if __name__ == "__main__":

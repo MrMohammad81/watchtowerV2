@@ -170,9 +170,13 @@ class EndToEnd(unittest.TestCase):
         self.assertEqual(self.rows()["141.203.0.5", 8081]["state"], "passive")
 
     def test_failure_is_reported(self):
+        # A failing tool must not crash the whole scan: it is reported and retried, not fatal.
         self.assertEqual(cli("--company", "t1", FAKE_NAABU="fail").returncode, 1)
-        self.assertEqual(control.status()["result"], "failed")
-        self.assertEqual(cli("--company", "t1").returncode, 0)
+        self.assertEqual(control.status()["result"], "finished_with_errors")
+        self.assertEqual(self.rows(), {})                       # the failed block saved nothing
+        self.assertEqual(cli("--company", "t1").returncode, 0)  # retried cleanly next time
+        self.assertEqual(control.status()["result"], "finished")
+        self.assertNotEqual(self.rows(), {})
 
     def test_web_start_and_stop(self):
         os.environ["FAKE_NAABU"] = "slow"

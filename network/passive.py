@@ -10,6 +10,7 @@ import logging
 import os
 import subprocess
 import tempfile
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 
@@ -23,6 +24,49 @@ LOG = logging.getLogger(__name__)
 _RETRIES = 4
 _TIMEOUT = 15
 _RETRYABLE_STATUS = {429, 500, 502, 503, 504}
+_MIN_PAUSE, _MAX_PAUSE = 2, 120
+
+
+class _Cooldown:
+    """
+    A pause every worker thread waits out together.
+
+    Several threads hitting InternetDB's rate limit at once used to each run
+    their own 1/2/4s backoff, so retries from different threads kept landing
+    in the same still-rate-limited window and wasted most of a block's time.
+    Sharing one pause means only the first 429 in a burst causes a wait.
+    """
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._until = 0.0
+        self._pause = _MIN_PAUSE
+
+    def wait(self):
+        with self._lock:
+            remaining = self._until - time.monotonic()
+        if remaining > 0:
+            time.sleep(remaining)
+
+    def hit(self, retry_after=None):
+        with self._lock:
+            pause = max(_MIN_PAUSE, min(retry_after or self._pause, _MAX_PAUSE))
+            self._until = time.monotonic() + pause
+            self._pause = min(pause * 2, _MAX_PAUSE)
+
+    def ease(self):
+        with self._lock:
+            self._pause = max(_MIN_PAUSE, self._pause * 0.7)
+
+
+_cooldown = _Cooldown()
+
+
+def _retry_after(response):
+    try:
+        return float(response.headers.get("Retry-After", ""))
+    except (TypeError, ValueError):
+        return None
 
 
 class PassiveError(RuntimeError):
@@ -49,6 +93,7 @@ def _is_no_data(payload):
 def _one(ip):
     """Return (ip, data); data=None means no usable InternetDB record."""
     for attempt in range(_RETRIES):
+        _cooldown.wait()
         try:
             response = requests.get(URL.format(ip), timeout=_TIMEOUT)
 
@@ -66,6 +111,7 @@ def _one(ip):
                 if _is_no_data(payload):
                     return ip, None
 
+                _cooldown.ease()
                 return ip, payload
 
             if response.status_code not in _RETRYABLE_STATUS:
@@ -83,6 +129,8 @@ def _one(ip):
                 attempt + 1,
                 _RETRIES,
             )
+            if response.status_code == 429:
+                _cooldown.hit(_retry_after(response))
 
         except requests.RequestException as exc:
             LOG.warning(
@@ -134,7 +182,7 @@ def ptr(ips):
     fd, path = tempfile.mkstemp(suffix=".txt")
     try:
         with os.fdopen(fd, "w") as handle:
-            handle.write("\\n".join(addresses))
+            handle.write("\n".join(addresses))
 
         run = subprocess.run(
             ["dnsx", "-l", path, "-ptr", "-json", "-silent"],

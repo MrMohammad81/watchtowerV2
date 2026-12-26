@@ -146,3 +146,4 @@ def _get(self, url, **kwargs):
 
 
 requests.Session.get = _get
+requests.get = lambda url, **kwargs: _get(None, url, **kwargs)

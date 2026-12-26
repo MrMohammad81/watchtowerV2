@@ -63,6 +63,7 @@ def main():
     control.write_json(control.STATE_FILE, state)
     client = pymongo.MongoClient(runtime_config.load().get("MONGO_URI") or settings.MONGO_URI,
                                  serverSelectionTimeoutMS=5000)
+    any_failed = False
     try:
         for entry in companies:
             name = str(entry["name"])
@@ -74,22 +75,29 @@ def main():
 
             store = Store(client, name)
             roots = [str(d).lower() for d in entry.get("domains") or []]
-            if args.full_port:
-                report(0, 1)
-                runner.scan_host(args.full_port, [i["value"] for i in entry["networks"]], entry.get("exclude") or [],
-                                 store, args.rate, roots)
-                report(1, 1)
-            else:
-                runner.run(name, [i["value"] for i in entry["networks"]], entry.get("exclude") or [],
-                           store, args.rate, not args.passive, args.fresh, report, roots)
+            try:
+                if args.full_port:
+                    report(0, 1)
+                    runner.scan_host(args.full_port, [i["value"] for i in entry["networks"]],
+                                     entry.get("exclude") or [], store, args.rate, roots)
+                    report(1, 1)
+                else:
+                    failed = runner.run(name, [i["value"] for i in entry["networks"]], entry.get("exclude") or [],
+                                        store, args.rate, not args.passive, args.fresh, report, roots)
+                    any_failed = any_failed or bool(failed)
+            except Exception as e:
+                # One company must not stop every other company from being scanned this run.
+                any_failed = True
+                logger.error(f"{name}: network scan failed, continuing with the next company: {e!r}")
+                continue
             try:
                 notify.send(name, store)
                 if not args.passive and not args.full_port:
                     store.set_baseline()
             except Exception as e:          # a message problem must not fail the scan
                 logger.error(f"Notification failed: {e}")
-        state.update(result="finished")
-        return 0
+        state.update(result="finished_with_errors" if any_failed else "finished")
+        return 1 if any_failed else 0
     except Exception as e:
         logger.error(f"Network scan failed: {e}")
         state.update(result="failed", error=str(e)[:300])
