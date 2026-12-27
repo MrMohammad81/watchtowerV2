@@ -21,7 +21,7 @@ class FakeStore:
     def known_ports(self, ips):
         return {}
 
-    def save(self, ips, info, ptrs, found, active):
+    def save(self, ips, ptrs, found, active):
         self.saved.append((len(ips), found))
 
     def open_services(self, ip):
@@ -186,8 +186,7 @@ class DiscoveryTests(unittest.TestCase):
             return {("8.8.8.8", 80), (ips[0], 80)}
 
         values = ["141.203.0.0/23"]
-        with mock.patch.object(runner.passive, "internetdb", return_value={}), \
-             mock.patch.object(runner.passive, "ptr", return_value={}), \
+        with mock.patch.object(runner.passive, "ptr", return_value={}), \
              mock.patch.object(runner.ports, "naabu", naabu):
             # One bad block must not raise and must not stop the rest of the scan.
             failed = runner.run("t", values, [], fake)

@@ -52,31 +52,29 @@ class Store:
             found.setdefault(d["ip"], set()).add(d["port"])
         return found
 
-    def save(self, ips, info, ptrs, open_ports, active):
+    def save(self, ips, ptrs, open_ports, active):
         now = datetime.utcnow()
         for ip in ips:
-            data, names = info.get(ip) or {}, ptrs.get(ip) or []
-            if not (data or names or any(p[0] == ip for p in open_ports)):
+            names = ptrs.get(ip) or []
+            if not (names or any(p[0] == ip for p in open_ports)):
                 continue
             fields = {"ip": ip, "ipkey": ipkey(ip), "last_seen": now}
             if names:
                 fields["ptr"] = names
-            if data:
-                fields.update(hostnames=data.get("hostnames", []), cpes=data.get("cpes", []),
-                              vulns=data.get("vulns", []))   # guessed from banners, unverified
             self.hosts.update_one({"_id": ip}, {"$set": fields, "$setOnInsert": {"first_seen": now}}, upsert=True)
 
         old = {d["_id"]: d for d in self.services.find({"ip": {"$in": ips}})}
-        passive = {(ip, int(p)) for ip, d in info.items() for p in d.get("ports", [])}
-        keys = passive | open_ports | {(d["ip"], d["port"]) for d in old.values()}
+        # a port here is either confirmed open just now, or was open in a past scan;
+        # there is no more passive source of ports, so seen_passive is always False
+        keys = open_ports | {(d["ip"], d["port"]) for d in old.values()}
         for ip, port in keys:
             key = f"{ip}|{port}"
-            seen_open, seen_passive = (ip, port) in open_ports, (ip, port) in passive
-            state, misses, event = transition(old.get(key), active, seen_open, seen_passive)
+            seen_open = (ip, port) in open_ports
+            state, misses, event = transition(old.get(key), active, seen_open, False)
             if state is None:
                 continue
             fields = {"ip": ip, "ipkey": ipkey(ip), "port": port, "state": state, "misses": misses}
-            if seen_open or seen_passive:
+            if seen_open:
                 fields["last_seen"] = now
             self.services.update_one({"_id": key}, {"$set": fields, "$setOnInsert": {"first_seen": now}}, upsert=True)
             if event:
@@ -156,7 +154,7 @@ class Store:
         keys = ("port", "state", "service", "web", "tls", "vhosts", "cves", "cve_total", "tags", "priority",
                 "first_seen", "last_seen")
         return {
-            "ip": ip, "ptr": host.get("ptr", []), "host_cves": host.get("vulns", []),
+            "ip": ip, "ptr": host.get("ptr", []),
             "services": [{k: d.get(k) for k in keys} for d in sorted(self.services.find({"ip": ip}), key=lambda d: d["port"])],
             "names": [{k: d.get(k) for k in ("name", "sources", "verified", "in_scope")}
                       for d in self.names.find({"ip": ip})],
@@ -192,7 +190,7 @@ class Store:
             where["port"] = int(query)
         elif query:
             like = {"$regex": re.escape(query), "$options": "i"}
-            ips = [d["ip"] for d in self.hosts.find({"$or": [{"hostnames": like}, {"ptr": like}]}, {"ip": 1})]
+            ips = [d["ip"] for d in self.hosts.find({"ptr": like}, {"ip": 1})]
             ips += [d["ip"] for d in self.names.find({"name": like})]
             where["$or"] = [{"ip": like}, {"ip": {"$in": ips}}, {"service.product": like},
                             {"web.title": like}, {"web.tech": like}, {"tls.san": like}]
@@ -209,6 +207,5 @@ class Store:
             "vhosts": r.get("vhosts", []), "priority": r.get("priority"), "tags": r.get("tags", []),
             "cves": r.get("cves", []), "cve_total": r.get("cve_total", 0),
             "service": r.get("service"), "web": r.get("web"), "tls": r.get("tls"),
-            "names": sorted(set(hosts.get(r["ip"], {}).get("ptr", []) + hosts.get(r["ip"], {}).get("hostnames", []))),
-            "vulns": hosts.get(r["ip"], {}).get("vulns", []),
+            "names": sorted(set(hosts.get(r["ip"], {}).get("ptr", []))),
         } for r in rows]}

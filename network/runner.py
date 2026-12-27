@@ -12,12 +12,12 @@ def work_units(values, exclude):
     return units
 
 
-def link_names(ips, info, ptrs, store, active, roots, excluded, known):
+def link_names(ips, ptrs, store, active, roots, excluded, known):
     """Record which names belong to which address, and try in-scope ones as virtual hosts."""
     per_ip = {}
     for ip in ips:
         services_here = store.open_services(ip)
-        found = names.candidates(ip, info, ptrs, services_here)
+        found = names.candidates(ip, ptrs, services_here)
         for name, addresses in known.items():
             if ip in addresses:
                 found.setdefault(name, set()).add("domains")
@@ -41,25 +41,22 @@ def link_names(ips, info, ptrs, store, active, roots, excluded, known):
 
 def scan_unit(unit, values, exclude, store, rate, active, roots=(), excluded=(), known=None, full=False):
     ips = [str(a) for a in ipaddress.ip_network(unit) if scope.in_scope(str(a), values, exclude)]
-    info = passive.internetdb([i for i in ips if ":" not in i])
     ptrs = passive.ptr(ips)
     found = set()
     if active:
         found = ports.naabu(ips, rate, full=True) if full else ports.naabu(ips, rate)
-        # ports known from earlier scans or passive data may be outside the top 100
+        # ports open in an earlier scan may be outside the top 100; keep checking them too
         extra = store.known_ports(ips)
-        for ip, data in info.items():
-            extra.setdefault(ip, set()).update(int(p) for p in data.get("ports", []))
         extra = {ip: p - {port for i, port in found if i == ip} for ip, p in extra.items()}
         wanted = set().union(*extra.values()) if extra else set()
         if wanted and not full:
             found |= ports.naabu([ip for ip, p in extra.items() if p], rate, wanted)
         found = {(ip, port) for ip, port in found if scope.in_scope(ip, values, exclude)}
-    store.save(ips, info, ptrs, found, active)
+    store.save(ips, ptrs, found, active)
     todo = store.pending(found) if found else []
     if todo:
         store.save_details(cve.assess(services.identify(todo, rate), {}))
-    link_names(ips, info, ptrs, store, active, roots, excluded, known or {})
+    link_names(ips, ptrs, store, active, roots, excluded, known or {})
 
 
 def run(company, values, exclude, store, rate=1000, active=True, fresh=False, report=lambda done, total: None,

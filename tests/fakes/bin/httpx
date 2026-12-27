@@ -2,4 +2,7 @@
 import json, sys
 for line in open(sys.argv[sys.argv.index("-l") + 1]).read().split():
     if line.endswith((":443", ":8081")):
-        print(json.dumps({"input": line, "status_code": 200, "title": "<b>Login</b>", "tech": ["Nginx"], "url": "https://" + line}))
+        row = {"input": line, "status_code": 200, "title": "<b>Login</b>", "tech": ["Nginx"], "url": "https://" + line}
+        if line.endswith(":8081"):
+            row["location"] = "https://vpn.example.com/"
+        print(json.dumps(row))

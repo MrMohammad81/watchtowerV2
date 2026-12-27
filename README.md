@@ -54,7 +54,7 @@ Everything is managed from a web page. A scan can run once a day by itself, or w
 Each company can also have **networks**: single IPs, CIDR ranges (IPv4 and IPv6) and ASNs. Network recon is separate from the domain scan (its own lock, schedule and data) and is shown in violet in the interface.
 
 ```
-scope ─► passive (InternetDB, reverse DNS) ─► naabu top 100 ─► nmap / tlsx / httpx
+scope ─► passive (reverse DNS) ─► naabu top 100 ─► nmap / tlsx / httpx
       ─► names and virtual hosts ─► possible CVEs ─► changes ─► Telegram / Discord
 ```
 
@@ -62,7 +62,7 @@ scope ─► passive (InternetDB, reverse DNS) ─► naabu top 100 ─► nmap 
 
 | Step | What happens |
 |---|---|
-| Passive | Shodan InternetDB and reverse DNS. Nothing is sent to IPv4 hosts; DNS queries are still made. |
+| Passive | Reverse DNS only. Nothing is sent to the hosts themselves; DNS queries are still made. |
 | Ports | `naabu` top 100 plus ports already known, in /24 blocks, resumable. A port missed twice in a row is closed. |
 | Services | `nmap -sV`, `tlsx` and `httpx` on open ports only; repeated every 7 days. |
 | Names | PTR, certificates, redirects and known domains. In-scope names join the next domain scan. Out-of-scope names get no HTTP request. |
@@ -148,7 +148,7 @@ Sources that need a key are skipped (with a log line) when the key is empty. Add
 | [tlsx](https://github.com/projectdiscovery/tlsx) | TLS certificates |
 | `curl` | virtual host checks |
 
-Network recon also asks three free services: Shodan InternetDB, Shodan CVEDB and RIPEstat. InternetDB is free for non-commercial use; check its terms for your case.
+Network recon also asks two free services: Shodan CVEDB and RIPEstat.
 
 **Python packages (7):** `requests`, `pymongo`, `PyYAML`, `colorama`, `tldextract` (scanner) and `fastapi`, `uvicorn` (web interface).
 

@@ -1,6 +1,6 @@
 """
-Runs the real run_network.py and web functions against fake naabu, dnsx,
-MongoDB and InternetDB (tests/fakes). No packet leaves the machine.
+Runs the real run_network.py and web functions against fake naabu, dnsx and
+MongoDB (tests/fakes). No packet leaves the machine.
 """
 import json
 import os
@@ -68,7 +68,7 @@ class EndToEnd(unittest.TestCase):
         rows = self.rows()
         self.assertEqual(set(rows), {("141.203.0.5", 443), ("141.203.0.5", 8081), ("141.203.0.9", 22)})
         self.assertEqual({r["state"] for r in rows.values()}, {"open"})
-        self.assertEqual(rows["141.203.0.5", 443]["names"], ["mail.example.com", "vpn.example.com"])
+        self.assertEqual(rows["141.203.0.5", 443]["names"], ["mail.example.com"])
         for call in calls():                                   # excluded addresses get no packets
             self.assertTrue(all(int(ip.split(".")[3]) < 128 for ip in call["ips"]))
         self.assertEqual(set(self.rows("22")), {("141.203.0.9", 22)})
@@ -165,9 +165,11 @@ class EndToEnd(unittest.TestCase):
                 network.start("t1", False, None, bad)
 
     def test_passive_sends_nothing(self):
+        # Without InternetDB, a passive scan is reverse-DNS only: no ports, no active probing.
         self.assertEqual(cli("--company", "t1", "--passive").returncode, 0)
         self.assertEqual(calls(), [])
-        self.assertEqual(self.rows()["141.203.0.5", 8081]["state"], "passive")
+        self.assertEqual(self.rows(), {})
+        self.assertEqual(network.host("t1", "141.203.0.5")["ptr"], ["mail.example.com"])
 
     def test_failure_is_reported(self):
         # A failing tool must not crash the whole scan: it is reported and retried, not fatal.

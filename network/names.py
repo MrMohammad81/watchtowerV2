@@ -46,7 +46,7 @@ def resolve(names):
         os.remove(path)
 
 
-def candidates(ip, info, ptrs, services):
+def candidates(ip, ptrs, services):
     """{name: sources} that point at this address according to any source."""
     found = {}
 
@@ -57,8 +57,6 @@ def candidates(ip, info, ptrs, services):
 
     for name in ptrs.get(ip, []):
         add(name, "ptr")
-    for name in (info.get(ip) or {}).get("hostnames", []):
-        add(name, "internetdb")
     for service in services:
         tls, web = service.get("tls") or {}, service.get("web") or {}
         for name in [tls.get("cn")] + tls.get("san", []):

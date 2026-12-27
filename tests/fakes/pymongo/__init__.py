@@ -1,4 +1,4 @@
-"""Test double: a tiny MongoDB kept in a JSON file, plus a canned InternetDB."""
+"""Test double: a tiny MongoDB kept in a JSON file, plus a fake HTTP GET for CVEDB/RIPEstat."""
 import json
 import os
 import re
@@ -140,8 +140,6 @@ class _Response:
 def _get(self, url, **kwargs):
     if url == "https://cvedb.shodan.io/cves":
         return _Response(200, {"cves": [{"cve_id": "CVE-0000-0001", "cvss": 9.8, "epss": 0.5, "kev": True}]})
-    if url == "https://internetdb.shodan.io/141.203.0.5":
-        return _Response(200, {"ports": [8081], "hostnames": ["vpn.example.com"], "cpes": [], "vulns": ["CVE-TEST-1"]})
     return _Response(404)
 
 
