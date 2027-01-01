@@ -768,6 +768,7 @@ def main():
     if ARGS.tools_only:
         system_packages()
         scanning_tools()
+        wordlists()
         return ok("Tools are ready")
 
     if not ARGS.skip_system:

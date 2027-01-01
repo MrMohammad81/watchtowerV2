@@ -1,4 +1,5 @@
 import json
+import shutil
 import subprocess
 import tempfile
 import os
@@ -92,31 +93,50 @@ class Scanner:
     def _run_puredns_bruteforce(self, wordlist_path, domain):
         logger.info(f"Running puredns bruteforce for {domain}...")
 
+        # A missing or empty wordlist/resolver file makes puredns fail on every single
+        # run, always returning 0 results with no obvious reason in the log. Say so plainly.
+        for label, path in (("wordlist", wordlist_path), ("resolvers", self.resolver_path)):
+            if not path or not os.path.isfile(path) or os.path.getsize(path) == 0:
+                logger.error(
+                    f"puredns bruteforce skipped for {domain}: {label} file is missing or "
+                    f"empty ({path!r}). Set it in Settings, or run install.sh to fetch the "
+                    f"default wordlist."
+                )
+                return []
+
+        if shutil.which("puredns") is None or shutil.which("massdns") is None:
+            logger.error(
+                f"puredns bruteforce skipped for {domain}: puredns or massdns is not "
+                f"installed. See Settings → External tools."
+            )
+            return []
+
         with tempfile.NamedTemporaryFile(mode='w+', delete=False) as temp_out:
             output_file = temp_out.name
 
-            cmd = (
-                f"puredns bruteforce {wordlist_path} {domain} "
-                f"-q -r {self.resolver_path} -w {output_file}"
-            )
+            cmd = ["puredns", "bruteforce", wordlist_path, domain,
+                   "-q", "-r", self.resolver_path, "-w", output_file]
 
             try:
-                subprocess.run(
-                    cmd,
-                    shell=True,
-                    executable='/bin/bash',
-                    check=True
-                )
+                run = subprocess.run(cmd, capture_output=True, text=True, check=True)
+                if run.stderr.strip():
+                    logger.debug(f"puredns stderr for {domain}: {run.stderr.strip()[-500:]}")
 
                 with open(output_file, 'r') as f:
-                    results = [line.strip() for line in f.readlines()]
+                    results = [line.strip() for line in f.readlines() if line.strip()]
 
                 logger.success(
                     f"puredns found {len(results)} subdomains (bruteforce)."
                 )
 
             except subprocess.CalledProcessError as e:
-                logger.error(f"puredns bruteforce failed: {e}")
+                logger.error(
+                    f"puredns bruteforce failed for {domain} (exit {e.returncode}): "
+                    f"{(e.stderr or '').strip()[-500:] or e}"
+                )
+                results = []
+            except subprocess.TimeoutExpired as e:
+                logger.error(f"puredns bruteforce timed out for {domain}: {e}")
                 results = []
 
             os.remove(output_file)

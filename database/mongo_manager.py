@@ -108,7 +108,12 @@ class MongoManager:
                 logger.warning(f"[SKIPPED] httpx item without url: {item}")
                 continue
 
-            is_bruteforce = item.get("bruteforce", False)
+            existing = self.httpx.find_one({"url": url})
+            # Sticky flag: DNS bruteforce re-resolves the whole wordlist every scan, and
+            # resolution is inherently flaky (resolvers, timeouts, wildcard filtering), so a
+            # subdomain can resolve one day and not the next with nothing real having changed.
+            # Once a subdomain is found via bruteforce, keep it flagged, never clear it again.
+            is_bruteforce = bool(item.get("bruteforce", False)) or bool((existing or {}).get("bruteforce", False))
             content_length = item.get("content_length")
 
             logger.debug(f"⚙️ Processing: {url}")
@@ -122,8 +127,6 @@ class MongoManager:
                 "updated_at": datetime.utcnow(),
                 "bruteforce": is_bruteforce
             }
-
-            existing = self.httpx.find_one({"url": url})
 
             if not existing:
                 doc["created_at"] = datetime.utcnow()
